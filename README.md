@@ -10,6 +10,15 @@ launch. What this repository adds is the app, the pipeline that keeps the GPU an
 Engine busy at the same time, and the engines that make the model run well on Apple Silicon.
 
 
+## A personal fork
+
+Foggy-YuE-Studio is my personal passion project: a fork of
+[YuE Studio](https://github.com/tonywestonuk/YuE-Studio) by
+[Tony Weston (@tonywestonuk)](https://github.com/tonywestonuk). The original app and its
+Apple Silicon pipeline are his work; this fork adds my own workflow, decoder and reliability
+changes on top. It is not the official YuE Studio project — for the original releases and
+documentation, see [tonywestonuk/YuE-Studio](https://github.com/tonywestonuk/YuE-Studio).
+
 ## The app
 
 - **Queue songs and watch them move** through Planning, Tokenizing, Synthing and Rendering, with

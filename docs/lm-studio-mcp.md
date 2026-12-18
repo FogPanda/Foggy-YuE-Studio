@@ -13,7 +13,7 @@ It pairs naturally with the instructions already in `skills/yue2-music/`:
 
 - LM Studio **0.3.17 (b10) or newer** for local + remote MCP servers.
   (API-driven MCP needs 0.4.0+.)
-- The YuE Python environment (`YuE-Studio/.venv` or `YuE/.venv`), which already has
+- The YuE Python environment (`.venv` in your checkout or `YuE/.venv`), which already has
   the YuE2 package. The server itself uses only the standard library.
 - A local model with tool/function-calling support.
 
@@ -71,7 +71,7 @@ Set these in the `env` block or your shell:
 
 | Variable | Meaning |
 | --- | --- |
-| `YUE2_OUTPUT_DIR` | Where runs are written (default `YuE-Studio/outputs/app`). Point this at the native app’s output folder to see the same songs. |
+| `YUE2_OUTPUT_DIR` | Where runs are written (default `outputs/app` in your checkout). Point this at the native app’s output folder to see the same songs. |
 | `YUE2_MODEL_ID` | Model repo ID or local path (default `m-a-p/YuE2-3B`). |
 | `YUE2_VAE_ID` | Optional VAE repo ID or local path. |
 | `YUE2_DEVICE` | `auto`, `mps`, `cpu`, or `cuda`. |

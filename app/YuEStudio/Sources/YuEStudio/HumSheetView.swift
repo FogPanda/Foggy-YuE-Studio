@@ -76,8 +76,10 @@ struct HumSheetView: View {
                 switch rec.state {
                 case .idle:
                     Button { rec.start() } label: { Label("Record", systemImage: "mic.fill") }.buttonStyle(.borderedProminent)
+                        .help("Start recording your melody. The microphone is used only while recording.")
                 case .denied:
                     Text("Microphone access was refused. Allow YuE Studio in System Settings → Privacy & Security → Microphone, then try again.").foregroundStyle(.red)
+                        .help("The microphone permission was declined for YuE Studio. Change it in System Settings → Privacy & Security → Microphone.")
                 case .recording:
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -85,25 +87,35 @@ struct HumSheetView: View {
                             Text(String(format: "Recording  %.0f s", rec.seconds)).monospacedDigit()
                             Spacer()
                             Button("Stop") { rec.stop() }.buttonStyle(.borderedProminent)
+                                .help("Stop recording and keep this take.")
                         }
                         ProgressView(value: Double(rec.level))
+                            .help("Current microphone level. Keep it moving but not pinned at the top.")
                         ProgressView(value: rec.seconds, total: HumRecorder.maxSeconds).tint(.secondary)
+                            .help("Recording time. Hum for 10 to 30 seconds; recording stops by itself at 30 seconds.")
                     }
                 case .done:
                     HStack {
                         Text(String(format: "Recorded %.0f s", rec.seconds)).monospacedDigit()
                         Button("Record again") { rec.discard(); rec.start() }
+                            .help("Discard this take and start a new recording.")
                     }
                 case .failed(let why):
-                    HStack { Text(why).foregroundStyle(.red); Button("Try again") { rec.discard(); rec.start() } }
+                    HStack {
+                        Text(why).foregroundStyle(.red)
+                        Button("Try again") { rec.discard(); rec.start() }
+                            .help("Discard the failed take and try recording again.")
+                    }
                 }
             }
             Spacer()
             HStack {
                 Spacer()
                 Button("Cancel") { if rec.state == .recording { rec.stop() }; rec.discard(); dismiss() }.keyboardShortcut(.cancelAction)
+                    .help("Close without using the recording.")
                 if case .done(let url) = rec.state {
                     Button("Transcribe") { dismiss(); onRecorded(url) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                        .help("Turn this humming into a melody score with SheetSage2.")
                 }
             }
         }

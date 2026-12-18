@@ -5,12 +5,13 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import dataclasses
 import json
+import shutil
 import time
 import numpy as np
 import torch
 
 from .protocol import SongRequest, GenerationConfig, Sampling, token_prefixes, negative_prefix, CODEC_OFFSET, resolve_sampling
-from .storage import resolve_model, model_identity, identity, write_json, collect_hashes, sha256_file, copy_model_files
+from .storage import resolve_model, resolve_vae, model_identity, identity, write_json, collect_hashes, sha256_file, copy_model_files, chain_files
 from .tokenization_yue2 import YuE2TextTokenizer
 from .sampling import generate_tokens, synchronize
 from .progress import Progress
@@ -166,6 +167,7 @@ class YuE2Pipeline:
                             "vae": model_identity(self.vae_dir, verify_hashes)}
         self.runtime_sha256 = identity({p.name: sha256_file(p) for p in sorted(Path(__file__).parent.glob("*.py"))})
         self._model, self._vae = None, None
+        self._chain_decoder = chain_files(self.vae_dir) is not None
         self.load_timing = {}
         if self.device.type == "cuda":
             if not torch.cuda.is_bf16_supported():
@@ -195,7 +197,8 @@ class YuE2Pipeline:
         hub = dict(local_files_only=local_files_only, token=token, cache_dir=cache_dir)
         with Progress(enabled=progress).stage("Resolving model files"):
             model_path = resolve_model(model, revision=revision, **hub)
-            vae_path = resolve_model(vae, revision=vae_revision, **hub)
+            # YuE2-VAE-RS ships as one .safetensors decoder file, not a folder.
+            vae_path = resolve_vae(vae, revision=vae_revision, **hub)
         result = cls(model_path, vae_path, progress=progress, **kwargs)
         result.load_timing["resolve_and_integrity_seconds"] = time.perf_counter() - start
         return result
@@ -211,12 +214,30 @@ class YuE2Pipeline:
         directory = Path(directory)
         if directory.exists() and any(directory.iterdir()):
             raise FileExistsError("save_pretrained needs an empty pipeline destination")
-        for name, source in (("YuE2-3B", self.model_dir), ("YuE2-Vae", self.vae_dir)):
+        vae_name = "YuE2-Vae"
+        files = chain_files(self.vae_dir)
+        if files is not None:                         # YuE2-VAE-RS 256 chain: a folder of two files
+            destination = directory / "YuE2-VAE-RS-256"
+            destination.mkdir(parents=True, exist_ok=True)
+            for file in files:
+                shutil.copyfile(file, destination / file.name)
+            vae_name = "YuE2-VAE-RS-256"
+            sources = (("YuE2-3B", self.model_dir),)
+        else:
+            sources = (("YuE2-3B", self.model_dir), ("YuE2-Vae", self.vae_dir))
+        for name, source in sources:
             destination = directory / name
             if destination.resolve() == source.resolve():
                 continue
-            copy_model_files(source, destination)
-        write_json(directory / "pipeline.json", {"model": "YuE2-3B", "vae": "YuE2-Vae",
+            if source.is_file():                       # YuE2-VAE-RS: one decoder file
+                destination.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, destination / source.name)
+                vae_name = f"{name}/{source.name}"
+            else:
+                copy_model_files(source, destination)
+        if files is None:
+            vae_name = vae_name if self.vae_dir.is_file() else "YuE2-Vae"
+        write_json(directory / "pipeline.json", {"model": "YuE2-3B", "vae": vae_name,
                    "generation_config": self.generation_config.to_dict(), "source_weights": self.weights})
 
     def _load_model(self, for_nar=False):
@@ -327,6 +348,8 @@ class YuE2Pipeline:
         self._model, self._vae = None, None
         if self.device.type == "cuda":
             torch.cuda.empty_cache()
+        elif self.device.type == "mps":
+            torch.mps.empty_cache()
 
     def __enter__(self):
         return self
@@ -337,6 +360,7 @@ class YuE2Pipeline:
     def decode(self, latents, *, full=False, vae=None, on_progress=None):
         """Latents [T,64] -> waveform [samples, channels]; ``on_progress(done, total)`` after each tile."""
         from .modeling_vae import YuE2VAE
+        chain = False
         with self._status("Loading audio decoder"):
             # Unified memory: parking the LM on the CPU would cost a full copy each way, so only
             # discrete GPUs move it.
@@ -345,36 +369,72 @@ class YuE2Pipeline:
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()
             if vae is not None:
-                model = YuE2VAE.from_pretrained(vae, decoder_only=True, device=self.device)
+                chosen = Path(vae).expanduser()
+                files = chain_files(chosen)
+                if files is not None:
+                    from .vae_rs256 import load_chain
+                    model, chain = load_chain(*files, device=self.device), True
+                elif chosen.is_file():
+                    from .vae_rs import load_decoder
+                    model = load_decoder(chosen, device=self.device)
+                else:
+                    model = YuE2VAE.from_pretrained(vae, decoder_only=True, device=self.device)
             else:
                 if self._vae is None:
-                    self._vae = YuE2VAE.from_pretrained(self.vae_dir, decoder_only=True, device="cpu",
-                                                        local_files_only=True)
+                    files = chain_files(self.vae_dir)
+                    if files is not None:
+                        from .vae_rs256 import load_chain
+                        self._vae = load_chain(*files, device="cpu")
+                    elif Path(self.vae_dir).is_file():
+                        from .vae_rs import load_decoder
+                        self._vae = load_decoder(self.vae_dir, device="cpu")
+                    else:
+                        self._vae = YuE2VAE.from_pretrained(self.vae_dir, decoder_only=True, device="cpu",
+                                                            local_files_only=True)
                 model = self._vae.to(self.device)
+                chain = getattr(self, "_chain_decoder", False)
         z = torch.as_tensor(latents, dtype=torch.float32)
         if z.ndim == 2 and z.shape[1] == 64:
             z = z.T.unsqueeze(0)
         if z.ndim != 3 or z.shape[0] != 1 or z.shape[1] != 64:
             raise ValueError("Expected latents [T,64] or [1,64,T]")
         try:
-            tiles = 1 if full else (z.shape[-1] + self.vae_core_frames - 1) // self.vae_core_frames
+            from .vae_rs import KITCHEN_CORE
+            tiles = (1 if full else (z.shape[-1] + self.vae_core_frames - 1) // self.vae_core_frames) \
+                if not chain else (z.shape[-1] + KITCHEN_CORE - 1) // KITCHEN_CORE
             with self._status("Decoding audio", total=tiles, unit="chunks") as status:
                 def report(completed, total):
                     if self.progress:
                         status.update(completed, total=total)
                     if on_progress is not None:
                         on_progress(completed, total)
-                if not self.progress and on_progress is None:
+                    if self.device.type == "mps":
+                        torch.mps.empty_cache()
+                if not self.progress and on_progress is None and self.device.type != "mps":
                     report = None                      # nothing listens: keep the decoder's fast path
                 with torch.inference_mode():
-                    if full:
+                    if chain:
+                        # The chain tiles itself: its tiles are counted in the 50 Hz frames of
+                        # the wide latent, which the caller cannot pick from core_frames.
+                        audio = model.decode_tiled(z, output_device="cpu", on_progress=report)
+                    elif full:
                         audio = model.decode(z.to(self.device)).cpu()
                         status.update(1)
                     else:
-                        audio = model.decode_tiled(z, core_frames=self.vae_core_frames, halo_frames=16,
+                        # Deep decoders (YuE2-VAE-RS x3) need more context per tile than the 16
+                        # frames the 3B VAE required; ask the model when it knows.
+                        required = getattr(model, "required_halo", None)
+                        halo = max(16, required(self.vae_core_frames)) if callable(required) else 16
+                        audio = model.decode_tiled(z, core_frames=self.vae_core_frames, halo_frames=halo,
                                                    output_device="cpu", on_progress=report)
                 if not torch.isfinite(audio).all():
                     raise ValueError("VAE produced non-finite audio")
+                if chain:
+                    # The released decoders are unclipped; one gain for the whole song, as the
+                    # chain's documentation asks, instead of clamping the peaks.
+                    peak = float(audio.abs().max())
+                    if peak > 0.989:
+                        audio = audio * (0.989 / peak)
                 return audio[0].float().clamp(-1, 1).T.contiguous().numpy()
         finally:
             model.to("cpu")
@@ -392,15 +452,20 @@ class YuE2Pipeline:
         overrides = {k: v for k, v in config.items() if defaults.get(k) != v}
         if request.guidance != (1.01 if request.cot == "off" else 1.0):
             overrides["cfg_scale"] = request.guidance
+        single_file_vae = self.vae_dir.is_file()
+        chain = getattr(self, "_chain_decoder", False)
+        halo = None if chain else (60 if single_file_vae else 16)   # VAE-RS x3 needs 60 frames of context per tile
         return {"generation": config, "overrides": overrides,
                 "cot": request.cot, "cfg_scale": request.guidance,
                 "cfg_negative": "instruction_only" if request.cot == "off" else "same_instruction_and_exact_abc",
                 "backend": self.backend, "quantization": self.quantization,
                 "model_dtype": "bfloat16", "vae_dtype": "float32", "vae_decode": "halo_crop",
-                "vae_core_frames": self.vae_core_frames, "vae_halo_frames": 16,
+                "vae_core_frames": None if chain else self.vae_core_frames, "vae_halo_frames": halo,
                 "device": str(self.device), "memory_budget_gib": self.memory_budget_gib,
                 "offload_ar": self.offload_ar, "runtime_sha256": self.runtime_sha256,
-                "decoder_release": json.loads((self.vae_dir / "config.json").read_text()).get("release_variant"),
+                "decoder_release": ("YuE2-VAE-RS 256 chain (U1 + D256)" if chain else
+                    "YuE2-VAE-RS x3" if single_file_vae else
+                    json.loads((self.vae_dir / "config.json").read_text()).get("release_variant")),
                 "validation_status": "unvalidated"}
 
     def __call__(self, style=None, lyrics=None, *, tags=None, abc_sampling=None,

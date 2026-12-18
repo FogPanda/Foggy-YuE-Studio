@@ -45,11 +45,15 @@ final class Players: ObservableObject {
         let p = AVPlayer(playerItem: item)
         player = p; current = song; currentTime = 0
         duration = song.seconds
-        timeObserver = p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] t in
-            guard let self, !self.isScrubbing else { return }
-            self.currentTime = t.seconds
-            let d = item.duration.seconds
-            if d.isFinite && d > 0 { self.duration = d }
+        timeObserver = p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] t in
+            // The callback is delivered on the main queue, but AVFoundation types it as @Sendable.
+            MainActor.assumeIsolated {
+                guard let self, !self.isScrubbing else { return }
+                let newTime = t.seconds
+                if abs(newTime - self.currentTime) >= 0.25 { self.currentTime = newTime }
+                let d = item.duration.seconds
+                if d.isFinite && d > 0, abs(d - self.duration) >= 0.25 { self.duration = d }
+            }
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.playing = nil; self?.currentTime = self?.duration ?? 0 }

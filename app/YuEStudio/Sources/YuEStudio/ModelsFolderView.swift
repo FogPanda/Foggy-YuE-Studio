@@ -25,14 +25,21 @@ struct ModelsFolderView: View {
                 Text(Paths.models.path).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(Paths.models.path)
                 Spacer()
                 Button("Change…") { choose() }.disabled(moving || overridden)
-                if !modelsFolder.isEmpty { Button("Reset to default") { set(nil) }.disabled(moving || overridden) }
+                    .help("Choose a different folder for the model weights, for example on an external drive.")
+                if !modelsFolder.isEmpty {
+                    Button("Reset to default") { set(nil) }.disabled(moving || overridden)
+                        .help("Go back to the default models folder under Application Support.")
+                }
             }
             if overridden {
                 Text("Set by the YUE_STUDIO_HF_HOME environment variable.").font(.caption).foregroundStyle(.secondary)
+                    .help("An environment variable is choosing the models folder, so it cannot be changed here.")
             } else if let previous {
                 HStack {
                     Text("The previous folder still holds the downloaded models (about 7 GB).").font(.caption).foregroundStyle(.secondary)
+                        .help("Moving the models avoids downloading them again into the new folder.")
                     Button(moving ? "Moving…" : "Move existing models here") { move(from: previous) }.controlSize(.small).disabled(moving)
+                        .help("Move the downloaded models from the previous folder into the new one so they do not need to be downloaded again.")
                     if moving { ProgressView().controlSize(.small) }
                 }
             } else if changed && relaunchNote {

@@ -12,6 +12,9 @@ struct RootView: View {
             default: SetupView()
             }
         }
+        .sheet(isPresented: $backend.showHelp) {
+            HelpView(topic: backend.helpTopic)
+        }
         .onAppear { installer.check(); NSApp.setActivationPolicy(.regular); NSApp.activate(ignoringOtherApps: true) }
         .onChange(of: installer.state) { _, new in if new == .ready { backend.start() } }
     }

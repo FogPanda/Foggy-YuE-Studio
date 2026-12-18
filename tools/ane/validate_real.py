@@ -1,9 +1,18 @@
 """Validate the ANE synthesis engine against PyTorch on a saved song; report timings."""
-import json, sys, time, numpy as np, torch
+import json, os, subprocess, sys, time, numpy as np, torch
 from yue2 import YuE2Pipeline
 from yue2.nar import CachedNAR, song_chunks, synthesize
 from yue2.ane import runtime
 from yue2.pipeline import SymbolicPlan
+
+if os.environ.get("YUE2_ANE_FORCE") != "1":
+    try:
+        running = subprocess.run(["pgrep", "-fl", "yue2_worker.py"], capture_output=True, text=True).stdout
+    except FileNotFoundError:
+        running = ""
+    if any("yue2_worker.py" in line for line in running.splitlines()):
+        sys.exit("YuE Studio's worker is running; finish or stop its songs first, or set YUE2_ANE_FORCE=1")
+
 d = sys.argv[1] if len(sys.argv) > 1 else "outputs/first-song/city_lights"
 steps = int(sys.argv[2]) if len(sys.argv) > 2 else 32
 pipe = YuE2Pipeline.from_pretrained("m-a-p/YuE2-3B", device="mps", progress=False)

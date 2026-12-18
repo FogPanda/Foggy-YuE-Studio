@@ -5,7 +5,7 @@ keys). Layer outputs chain through IOSurfaces with no copies; the tiny input
 embedding and output projection run on the CPU in fp32.
 """
 from __future__ import annotations
-import ctypes, hashlib, json, math, os, threading, time
+import contextlib, ctypes, hashlib, json, math, os, shutil, subprocess, sys, threading, time
 from pathlib import Path
 import numpy as np
 import torch
@@ -21,13 +21,26 @@ QBLK, KCHUNK = int(os.environ.get("YUE2_ANE_QBLK", 1024)), int(os.environ.get("Y
 # (the compiler's reason for a rejection is in there), written whole so the app's log can show it.
 ERR_BYTES = 8192
 MAX_RESIDENT = int(os.environ.get("YUE2_ANE_RESIDENT", 28))
+# The compiler runs in a child process: ANECCompile can segfault on a large graph instead of
+# returning an error, and a native crash in the child lets the worker fall back to the GPU.
+COMPILE_TIMEOUT = float(os.environ.get("YUE2_ANE_COMPILE_TIMEOUT", 900))
 LAYER_LIMIT = int(os.environ.get("YUE2_ANE_LAYERS", 0))      # diagnostics: run only the first N layers
 LAYERS_PER_PROGRAM = int(os.environ.get("YUE2_ANE_GROUP", 2))  # layers per program call
 # One program per bucket serves every layer: the weights are program inputs (IOSurfaces) rather than
 # baked constants, so a bucket costs one compile instead of one per layer pair (14x less), and the
 # engine only holds one program's working arena. YUE2_ANE_WEIGHT_POOL=n keeps only n layers' weight
-# surfaces mapped (rewritten before each call) instead of all 28 (~2.8 GB) — a memory fallback.
+# surfaces mapped (rewritten before each call) instead of all of them. The engine's address window is
+# ~3.5 GiB and a layer's fp16 weights are ~100 MB, so deeper models (YuE2-RS has 38 layers, ~3.8 GB)
+# default to a 28-layer pool that is rewritten as the program walks the stack.
 WEIGHT_POOL = int(os.environ.get("YUE2_ANE_WEIGHT_POOL", 0))
+MAX_WEIGHT_LAYERS = 28
+
+
+def weight_pool_size(n_layers):
+    """Number of layers whose weight surfaces stay mapped: all of a shallow model, 28 of a deep one."""
+    return WEIGHT_POOL or min(int(n_layers), MAX_WEIGHT_LAYERS)
+
+
 # Programs are compiled in this process by calling ANECompiler.framework directly (ANECCompile) and the
 # resulting model.hwx is kept on disk beside the MIL, keyed by engine generation and OS build; later
 # launches load it in ~0.1 s. The compiler service route (YUE2_ANE_INPROCESS=0) ignores compiler
@@ -175,6 +188,59 @@ def compile_hwx(directory, hwx, flags=None):
     return seconds.value
 
 
+class CompilerCrash(RuntimeError):
+    """The compiler process died (segfault, abort) instead of returning an error."""
+
+
+def compile_hwx_isolated(directory, hwx, flags=None):
+    """Compile ``directory`` to ``hwx`` in a child process; returns the compile seconds.
+
+    ANECCompile is private Apple code and segfaults on some large graphs (seen in
+    ZinMirSetWorkUnitShape for a 9216 x 14336 bucket), which would kill the worker. Running it
+    as ``python -m yue2.ane.compile`` keeps a native crash in the child: the parent sees the
+    signal and raises :class:`CompilerCrash` so the song can finish on the GPU.
+    """
+    flags = COMPILER_FLAGS if flags is None else flags
+    out = Path(hwx).parent
+    cmd = [sys.executable, "-m", "yue2.ane.compile", str(directory), str(hwx), json.dumps(flags)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        shutil.rmtree(out, ignore_errors=True)
+        raise RuntimeError(f"compile timed out after {COMPILE_TIMEOUT:.0f} s") from exc
+    except OSError as exc:
+        raise RuntimeError(f"compile process could not start: {exc}") from exc
+    if proc.returncode < 0:
+        # A segfault leaves a partial output directory; remove it so the next attempt or the
+        # service route cannot open a half-written model.hwx.
+        shutil.rmtree(out, ignore_errors=True)
+        tail = " ".join(proc.stderr.strip().splitlines()[-1:])[-300:]
+        raise CompilerCrash(f"compile process killed by signal {-proc.returncode}"
+                            + (f": {tail}" if tail else ""))
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip()[-1000:] or f"compile process exited {proc.returncode}")
+    try:
+        return float(json.loads(proc.stdout.strip().splitlines()[-1])["seconds"])
+    except (ValueError, KeyError, IndexError) as exc:
+        raise RuntimeError(f"compile process returned no timing: {proc.stdout[-200:]!r}") from exc
+
+
+def crash_marker(directory):
+    """Record that the in-process compiler crashed for this bucket on this engine + OS build.
+
+    The marker is scoped by :func:`program_tag` (engine generation and OS build), so a macOS
+    update tries the fast in-process route again. It keeps a bucket that killed ANECCompile
+    from paying the same crash on every launch: that bucket's songs finish on the GPU.
+    ``YUE2_ANE_INPROCESS=0`` still uses the compiler service directly and ignores the marker.
+    """
+    return Path(directory) / f"compile-crashed-{program_tag()}.json"
+
+
+def mark_compile_crash(marker, exc):
+    with contextlib.suppress(OSError):
+        marker.write_text(json.dumps({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "error": str(exc)}))
+
+
 class Program:
     def __init__(self, directory, load=True):
         """Open the program, compiling it first when no model.hwx exists for this machine;
@@ -185,12 +251,20 @@ class Program:
             raise RuntimeError("compile: simulated ANECCompile() FAILED")
         self.compile_seconds, self.route = 0.0, "service"
         hwx = hwx_path(directory)
+        marker = crash_marker(directory) if hwx is not None else None
+        if hwx is not None and marker.exists():
+            # A segfault in ANECCompile is not a shape rejection: the compiler service took >200 s
+            # on the same bucket, so do not risk an unbounded compile again — finish on the GPU.
+            raise CompilerCrash(f"compile crashed for this bucket on this engine build before ({marker.name})")
         if hwx is not None:
             if hwx.exists():
                 self.route = "cached"
             else:
                 try:
-                    self.compile_seconds, self.route = compile_hwx(directory, hwx), "in-process"
+                    self.compile_seconds, self.route = compile_hwx_isolated(directory, hwx), "in-process"
+                except CompilerCrash as exc:
+                    mark_compile_crash(marker, exc)
+                    raise
                 except RuntimeError as exc:
                     log_fallback(f"in-process compile failed ({exc}); using the compiler service")
                     hwx = None
@@ -200,8 +274,11 @@ class Program:
             log_fallback(f"{hwx} did not load ({self.error}); recompiling")
             hwx.unlink(missing_ok=True)
             try:
-                self.compile_seconds, self.route = compile_hwx(directory, hwx), "in-process"
+                self.compile_seconds, self.route = compile_hwx_isolated(directory, hwx), "in-process"
                 self.handle = self._open(directory, hwx, load)
+            except CompilerCrash as exc:
+                mark_compile_crash(marker, exc)
+                raise
             except RuntimeError as exc:
                 log_fallback(f"in-process compile failed ({exc}); using the compiler service")
             if not self.handle:
@@ -250,13 +327,15 @@ class Program:
 class LayerPrograms:
     """Generates (once, on disk) and compiles (once per process) the shared program of a bucket.
 
-    The program computes LAYERS_PER_PROGRAM layers with their weights as inputs; the 28 layers run
-    as 14 calls of the same program with different weight surfaces bound (see WeightSurfaces).
+    The program computes LAYERS_PER_PROGRAM layers with their weights as inputs; the model's layers
+    run as repeated calls of the same program with different weight surfaces bound (see
+    WeightSurfaces).
     """
 
     def __init__(self, model, identity):
         self.model, self.identity = model, identity
         self.loaded = {}            # (S, P) -> [Program]  (compiled; resident or unloaded)
+        self.failed = {}            # (S, P) -> error text; a bucket that failed this process is not retried
         self.timing = {}
         self.lock = threading.RLock()
 
@@ -294,14 +373,30 @@ class LayerPrograms:
             return programs
 
     def _build(self, S, P, on_progress=None, load=True):
+        key = (S, P)
+        if key in self.failed:
+            raise RuntimeError(self.failed[key])
+        try:
+            return self._build_uncached(S, P, on_progress, load)
+        except Exception as exc:
+            self.failed[key] = str(exc) or type(exc).__name__
+            raise
+
+    def _build_uncached(self, S, P, on_progress=None, load=True):
         cfg = self.model.config
         d = self.directory(S, P)
         gen_s = 0.0
         if not (d / "meta.json").exists():
             t0 = time.perf_counter()
-            build_program([None] * LAYERS_PER_PROGRAM, d, S=S, P=P, D=cfg.hidden_size, H=cfg.num_attention_heads,
-                          KV=cfg.num_key_value_heads, HD=cfg.head_dim, eps=cfg.rms_norm_eps, qblk=QBLK, kchunk=KCHUNK,
-                          weights_as_inputs=True)
+            try:
+                build_program([None] * LAYERS_PER_PROGRAM, d, S=S, P=P, D=cfg.hidden_size, H=cfg.num_attention_heads,
+                              KV=cfg.num_key_value_heads, HD=cfg.head_dim, eps=cfg.rms_norm_eps, qblk=QBLK, kchunk=KCHUNK,
+                              weights_as_inputs=True)
+            except ImportError as exc:
+                # The worker already falls back to the GPU when compilation fails; a missing
+                # coremltools is the same situation (no program can be built), so report it as
+                # a compile failure instead of letting the song die after the AR stage.
+                raise RuntimeError(f"compile needs coremltools ({exc}); pip install 'yue2-infer[apple]'") from exc
             gen_s = time.perf_counter() - t0
         program = Program(d, load=load)
         program.layers = LAYERS_PER_PROGRAM
@@ -314,7 +409,9 @@ class LayerPrograms:
 class WeightSurfaces:
     """The NAR-path weights of every layer as fp16 IOSurfaces, created once per process.
 
-    With WEIGHT_POOL > 0 only that many layers' surfaces exist and ``bind`` rewrites them.
+    With WEIGHT_POOL > 0 only that many layers' surfaces exist and ``bind`` rewrites them. Without an
+    override the pool is the whole stack up to 28 layers; deeper models cycle through 28 slots so the
+    mapped weights stay inside the engine's address window.
     """
 
     def __init__(self, model):
@@ -323,12 +420,11 @@ class WeightSurfaces:
         self.n_layers = len(model.model.layers)
         self.shapes = weight_input_shapes(cfg.hidden_size, cfg.num_attention_heads, cfg.num_key_value_heads, cfg.head_dim,
                                           cfg.intermediate_size)
-        self.pool = WEIGHT_POOL or self.n_layers
+        self.pool = weight_pool_size(self.n_layers)
         self.surfaces = [{name: Surface(int(np.prod(shape)) * 2) for name, shape in self.shapes.items()} for _ in range(self.pool)]
         self.holding = [None] * self.pool
-        if not WEIGHT_POOL:
-            for i in range(self.n_layers):
-                self._write(i, i)
+        for i in range(min(self.n_layers, self.pool)):     # preload what fits; deeper layers rewrite as they run
+            self._write(i, i)
 
     def _write(self, slot, layer):
         arrays = arrays_from_state(nar_layer_state(self.model, layer), self.model.config)
@@ -340,7 +436,10 @@ class WeightSurfaces:
         """Bind layers first_layer..first_layer+count-1 as w0_*, w1_*, ... into ``inputs``."""
         for j in range(count):
             layer = first_layer + j
-            slot = layer if not WEIGHT_POOL else (first_layer // count * count + j) % self.pool
+            # Shallow models have one slot per layer; deeper models cycle through the 28-slot
+            # window, so a 38-layer model's layers 28+ reuse slots 0, 1, ... instead of running
+            # off the end of the list.
+            slot = layer % self.pool
             if self.holding[slot] != layer:
                 self._write(slot, layer)
             for name, surface in self.surfaces[slot].items():

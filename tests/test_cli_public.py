@@ -43,6 +43,7 @@ def test_pipeline_defaults_and_explicit_revisions_reach_hub(monkeypatch, tmp_pat
             self.load_timing = {}
 
     monkeypatch.setattr(pipeline, "resolve_model", resolve)
+    monkeypatch.setattr(pipeline, "resolve_vae", lambda value, **kwargs: resolve(value, **kwargs))
     result = Pipeline.from_pretrained(
         revision="a" * 40, vae_revision="b" * 40,
         token=False, cache_dir=str(tmp_path), progress=False,
@@ -68,5 +69,6 @@ def test_saved_pipeline_uses_its_own_decoder(monkeypatch, tmp_path):
             self.load_timing = {}
 
     monkeypatch.setattr(pipeline, "resolve_model", resolve)
+    monkeypatch.setattr(pipeline, "resolve_vae", lambda value, **kwargs: resolve(value, **kwargs))
     Pipeline.from_pretrained(tmp_path, progress=False, local_files_only=True)
     assert resolved == [tmp_path / "model", tmp_path / "decoder"]

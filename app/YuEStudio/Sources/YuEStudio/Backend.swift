@@ -2,13 +2,24 @@ import Foundation
 import Combine
 
 @MainActor
+final class LogStore: ObservableObject {
+    @Published var lines: [LogLine] = []
+}
+
+@MainActor
 final class Backend: ObservableObject {
-    @Published var log: [LogLine] = []
+    /// Its own observable object so a log flush does not invalidate the whole window.
+    let log = LogStore()
     @Published var songs: [Song] = []
     @Published var busy = false                  // anything queued or in a stage
     @Published var connected = false
+    @Published var runtime: WorkerRuntime?       // nil until the worker reports ready
     @Published var remoteStatus = ""             // what the worker says about the iPhone
     private var remoteSent: (String, Int)?       // host/port last handed to the worker
+    @Published var bakeoff: WorkerEvent.BakeOff? // decoder comparison shown in its sheet
+    @Published var notice: String?               // one-off alert for an action that could not start
+    @Published var showHelp = false              // the settings guide sheet
+    @Published var helpTopic = "writing"         // page the guide opens on
 
     enum TranscribeState: Equatable { case idle, transcribing, review, failed(String, code: String) }
     @Published var transcribe: TranscribeState = .idle
@@ -22,6 +33,8 @@ final class Backend: ObservableObject {
     var process: Process?
     private var stdin: FileHandle?
     private var buffer = Data()
+    private var pendingLog: [LogLine] = []
+    private var logFlushTask: Task<Void, Never>?
 
     func start() {
         guard process == nil else { return }
@@ -49,13 +62,14 @@ final class Backend: ObservableObject {
         p.terminationHandler = { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                self.connected = false; self.process = nil; self.append("Worker exited"); self.rescan()
+                self.connected = false; self.process = nil; self.runtime = nil; self.flushPendingLog(); self.append("Worker exited"); self.flushPendingLog(); self.rescan()
                 if self.transcribe == .transcribing { self.transcribe = .failed("the worker exited", code: "worker") }
             }
         }
         do {
             try p.run()
             process = p; stdin = inPipe.fileHandleForWriting
+            runtime = nil
             append("Worker started: \(p.executableURL!.path)")
         } catch {
             append("Could not start worker: \(error.localizedDescription)")
@@ -67,94 +81,155 @@ final class Backend: ObservableObject {
         while let range = buffer.range(of: Data([0x0A])) {
             let line = buffer.subdata(in: buffer.startIndex..<range.lowerBound)
             buffer.removeSubrange(buffer.startIndex...range.lowerBound)
-            guard let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let event = obj["event"] as? String else { continue }
-            let path = obj["path"] as? String ?? ""
-            switch event {
-            case "ready": connected = true; append("Worker ready")
-            case "log": append(obj["message"] as? String ?? "")
-            case "started":
-                // Placeholders for the queued songs appear at once; a song already listed (a render of a
-                // draft, or a stalled song) goes back into the pipeline.
-                songs.removeAll { $0.status == .failed }
-                let run = URL(fileURLWithPath: obj["output"] as? String ?? "").lastPathComponent
-                let title = obj["title"] as? String ?? ""
-                for entry in obj["songs"] as? [[String: Any]] ?? [] {
-                    let path = entry["path"] as? String ?? ""
-                    let priority = entry["priority"] as? Int ?? 0
-                    if let i = songs.firstIndex(where: { $0.path == path }) {
-                        songs[i].status = .queued; songs[i].detail = "queued"; songs[i].fraction = nil; songs[i].priority = priority
-                        if !title.isEmpty { songs[i].title = title }
-                    } else {
-                        songs.append(Song(run: run, index: entry["index"] as? Int ?? 0, path: path, score: "", seconds: 0,
-                                          seed: entry["seed"] as? Int ?? 0, truncated: false, status: .queued, detail: "queued", priority: priority, title: title))
-                    }
+            guard let event = WorkerEventDecoder.decode(line) else { continue }
+            apply(event)
+        }
+    }
+
+    /// Applies a decoded worker event to the in-memory song list. Internal so tests can
+    /// drive it without a process; the only caller in the app is `consume`.
+    func apply(_ event: WorkerEvent) {
+        switch event {
+        case .ready(let runtime):
+            connected = true
+            self.runtime = runtime
+            append("Worker ready")
+
+        case .log(let message):
+            append(message)
+
+        case .started(let output, let title, let entries):
+            // Placeholders for the queued songs appear at once; a song already listed (a render of a
+            // draft, or a stalled song) goes back into the pipeline.
+            songs.removeAll { $0.status == .failed }
+            let run = URL(fileURLWithPath: output).lastPathComponent
+            for entry in entries {
+                if let i = songs.firstIndex(where: { $0.path == entry.path }) {
+                    songs[i].status = .queued; songs[i].detail = "queued"; songs[i].fraction = nil; songs[i].priority = entry.priority
+                    if !title.isEmpty { songs[i].title = title }
+                } else {
+                    songs.append(Song(run: run, index: entry.index, path: entry.path, score: "", seconds: 0,
+                                      seed: entry.seed, truncated: false, status: .queued, detail: "queued",
+                                      priority: entry.priority, title: title))
                 }
-                sortSongs(); updateBusy()
-            case "stage":
-                guard let i = songs.firstIndex(where: { $0.path == path }) else { break }
-                let detail = obj["detail"] as? String ?? ""
-                if let engine = obj["engine"] as? String { songs[i].engine = engine }
-                if let p = obj["priority"] as? Int { songs[i].priority = p }
-                let stages: [String: Song.Status] = ["queued": .queued, "planning": .planning, "tokens": .tokens, "synth": .synth,
-                                                     "decode": .decode, "ready": .ready, "failed": .failed]
-                let stage = obj["stage"] as? String ?? ""
-                if stage == "cancelled" { songs.remove(at: i); rescan(); updateBusy(); break }   // back to whatever is on disk
-                guard let status = stages[stage] else { break }
-                if status != songs[i].status { songs[i].fraction = nil; songs[i].gflops = nil }    // a new stage starts from zero
-                songs[i].status = status
-                songs[i].detail = status == .ready ? "" : detail
-                updateBusy()
-            case "progress":
-                guard let i = songs.firstIndex(where: { $0.path == path }) else { break }
-                songs[i].fraction = obj["fraction"] as? Double
-                songs[i].detail = obj["detail"] as? String ?? songs[i].detail
-                songs[i].gflops = obj["gflops"] as? Double              // absent = no rate to show (e.g. a finished row)
-            case "song":
-                let song = Song(run: URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent().lastPathComponent,
-                                index: obj["index"] as? Int ?? 0, path: path, score: obj["score"] as? String ?? "",
-                                seconds: obj["seconds"] as? Double ?? 0, seed: obj["seed"] as? Int ?? 0,
-                                truncated: obj["truncated"] as? Bool ?? false, status: .ready, quality: obj["quality"] as? String ?? "full",
-                                engine: obj["engine"] as? String ?? "", title: obj["title"] as? String ?? "")
-                if let i = songs.firstIndex(where: { $0.path == path }) { songs[i] = song } else { songs.append(song) }
-                sortSongs(); updateBusy()
-            case "failed":
-                if let i = songs.firstIndex(where: { $0.path == path }) { songs[i].status = .failed; songs[i].detail = obj["message"] as? String ?? "failed" }
-                updateBusy()
-            case "idle": updateBusy(); rescan()
-            case "remote":
-                let name = obj["name"] as? String ?? "iPhone", detail = obj["detail"] as? String ?? ""
-                switch obj["state"] as? String ?? "" {
-                case "connected": remoteStatus = "\(name) ready" + (detail.isEmpty ? "" : " · \(detail)")
-                case "gone": remoteStatus = "\(name) disconnected"; remoteSent = nil; scheduleRemoteRetry()
-                default: remoteStatus = "\(name): \(detail)"; remoteSent = nil; scheduleRemoteRetry()
-                }
-            case "error": append("Worker: \(obj["message"] as? String ?? "error")")
-            case "transcribe":
-                guard obj["id"] as? String == transcribeID else { break }   // stale run
-                switch obj["stage"] as? String ?? "" {
-                case "starting", "progress":
-                    transcribeDetail = obj["detail"] as? String ?? transcribeDetail
-                    transcribeFraction = obj["fraction"] as? Double ?? transcribeFraction
-                case "done":
-                    transcribeABC = obj["abc"] as? String ?? ""
-                    transcribeWarnings = obj["warnings"] as? [String] ?? []
-                    transcribeOutput = obj["output"] as? String ?? ""
-                    transcribe = .review
-                case "failed":
-                    transcribe = .failed(obj["message"] as? String ?? "transcription failed",
-                                         code: obj["code"] as? String ?? "")
-                case "cancelled": transcribe = .idle
-                default: break
-                }
-            default: break
             }
+            sortSongs(); updateBusy()
+
+        case .stage(let path, let stage, let detail, let engine, let priority):
+            guard let i = songs.firstIndex(where: { $0.path == path }) else { break }
+            if let engine { songs[i].engine = engine }
+            if let priority { songs[i].priority = priority }
+            let stages: [String: Song.Status] = ["queued": .queued, "planning": .planning, "tokens": .tokens, "synth": .synth,
+                                                 "decode": .decode, "ready": .ready, "failed": .failed]
+            if stage == "cancelled" { songs.remove(at: i); rescan(); updateBusy(); break }   // back to whatever is on disk
+            guard let status = stages[stage] else { break }
+            if status != songs[i].status { songs[i].fraction = nil; songs[i].gflops = nil }    // a new stage starts from zero
+            songs[i].status = status
+            songs[i].detail = status == .ready ? "" : detail
+            updateBusy()
+
+        case .progress(let path, let fraction, let detail, let gflops):
+            guard let i = songs.firstIndex(where: { $0.path == path }) else { break }
+            songs[i].fraction = fraction
+            if let detail { songs[i].detail = detail }
+            songs[i].gflops = gflops              // absent = no rate to show (e.g. a finished row)
+
+        case .song(let path, let index, let score, let seconds, let seed, let truncated, let quality, let engine, let title):
+            let song = Song(run: URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent().lastPathComponent,
+                            index: index, path: path, score: score, seconds: seconds, seed: seed,
+                            truncated: truncated, status: .ready, quality: quality,
+                            engine: engine, title: title)
+            if let i = songs.firstIndex(where: { $0.path == path }) { songs[i] = song } else { songs.append(song) }
+            sortSongs(); updateBusy()
+
+        case .failed(let path, let message):
+            if let i = songs.firstIndex(where: { $0.path == path }) {
+                songs[i].status = .failed
+                songs[i].detail = message
+            }
+            updateBusy()
+
+        case .idle:
+            updateBusy(); rescan()
+
+        case .remote(let info):
+            switch info.state {
+            case "connected": remoteStatus = "\(info.name) ready" + (info.detail.isEmpty ? "" : " · \(info.detail)")
+            case "gone": remoteStatus = "\(info.name) disconnected"; remoteSent = nil; scheduleRemoteRetry()
+            default: remoteStatus = "\(info.name): \(info.detail)"; remoteSent = nil; scheduleRemoteRetry()
+            }
+
+        case .error(let message):
+            append("Worker: \(message)")
+
+        case .transcribe(let info):
+            guard info.id == transcribeID else { break }   // stale run
+            switch info.stage {
+            case "starting", "progress":
+                if let detail = info.detail { transcribeDetail = detail }
+                if let fraction = info.fraction { transcribeFraction = fraction }
+            case "done":
+                transcribeABC = info.abc
+                transcribeWarnings = info.warnings
+                transcribeOutput = info.output
+                transcribe = .review
+            case "failed":
+                transcribe = .failed(info.message, code: info.code)
+            case "cancelled":
+                transcribe = .idle
+            default:
+                break
+            }
+
+        case .bakeoff(let info):
+            // Closing the sheet clears `bakeoff`; late progress from that run must not reopen it.
+            var state: WorkerEvent.BakeOff
+            if let current = bakeoff {
+                state = current.path == info.path ? current : info
+            } else if info.stage == "started" {
+                state = info
+            } else {
+                break
+            }
+            state.path = info.path
+            state.stage = info.stage
+            if !info.detail.isEmpty { state.detail = info.detail }
+            if let fraction = info.fraction { state.fraction = fraction }
+            if !info.takes.isEmpty { state.takes = info.takes }
+            if !info.message.isEmpty { state.message = info.message }
+            bakeoff = state
+
+        case .rerender(_, let stage, let message):
+            if stage == "failed" {
+                notice = message.isEmpty ? "The re-render could not start." : message
+            }
+
+        case .pong:
+            break
         }
     }
 
     func append(_ message: String) {
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
-        log.append(LogLine(time: f.string(from: Date()), message: message))
-        if log.count > 2000 { log.removeFirst(log.count - 2000) }
+        pendingLog.append(LogLine(time: f.string(from: Date()), message: message))
+        scheduleLogFlush()
+    }
+
+    private func scheduleLogFlush() {
+        guard logFlushTask == nil else { return }
+        logFlushTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard let self else { return }
+            self.logFlushTask = nil
+            self.flushPendingLog()
+        }
+    }
+
+    private func flushPendingLog() {
+        guard !pendingLog.isEmpty else { return }
+        log.lines.append(contentsOf: pendingLog)
+        pendingLog.removeAll(keepingCapacity: true)
+        if log.lines.count > 2000 { log.lines.removeFirst(log.lines.count - 2000) }
     }
 
     private func updateBusy() { busy = songs.contains { $0.inFlight } }
@@ -168,11 +243,22 @@ final class Backend: ObservableObject {
     /// tokens were saved but never synthesized), and entries whose files are gone disappear. Songs
     /// the worker is still working on, and failures of this session, are kept as they are.
     func rescan() {
+        Task.detached(priority: .utility) {
+            let onDisk = Song.scan(Paths.output)
+            await MainActor.run { [weak self] in
+                self?.applyRescan(onDisk: onDisk)
+            }
+        }
+    }
+
+    private func applyRescan(onDisk: [Song]) {
         let kept = songs.filter { $0.inFlight || $0.status == .failed }
-        let onDisk = Song.scan(Paths.output)
         let known = Dictionary(songs.map { ($0.path, $0) }, uniquingKeysWith: { (a: Song, _: Song) in a })
         let keptPaths = Set(kept.map(\.path))
-        songs = onDisk.filter { !keptPaths.contains($0.path) }.map { (disk: Song) -> Song in
+        songs = onDisk.filter {
+            !keptPaths.contains($0.path)
+                && FileManager.default.fileExists(atPath: URL(fileURLWithPath: $0.path).deletingLastPathComponent().path)
+        }.map { (disk: Song) -> Song in
             // A ready song we already know keeps its in-memory copy (score text etc.); stalled ones come from disk.
             if let k = known[disk.path], k.status == .ready, disk.status == .ready { return k }
             return disk
@@ -186,20 +272,81 @@ final class Backend: ObservableObject {
     }
 
     /// Queue a run; the worker announces its songs with a "started" event.
-    func generate(title: String, style: String, lyrics: String, cot: String, seed: Int, randomSeed: Bool, batch: Int, maxTokens: Int, engine: String, abc: String, abcOpen: Bool, quality: String, engines: String, instrumental: Bool) {
-        send(["cmd": "generate", "title": title, "style": style, "lyrics": lyrics, "cot": cot, "seed": seed, "random_seed": randomSeed,
-              "batch": batch, "max_tokens": maxTokens, "engine": engine, "abc": abc, "abc_open": abcOpen, "quality": quality, "engines": engines, "instrumental": instrumental])
+    func generate(title: String, style: String, lyrics: String, cot: String, seed: Int, randomSeed: Bool, batch: Int, maxTokens: Int, engine: String, abc: String, abcOpen: Bool, quality: String, engines: String, instrumental: Bool,
+                  cfgScale: Double? = nil, odeSteps: Int? = nil, draftSteps: Int? = nil, abcSampling: [String: Any]? = nil, semanticSampling: [String: Any]? = nil) {
+        var payload: [String: Any] = ["cmd": "generate", "title": title, "style": style, "lyrics": lyrics, "cot": cot, "seed": seed, "random_seed": randomSeed,
+              "batch": batch, "max_tokens": maxTokens, "engine": engine, "abc": abc, "abc_open": abcOpen, "quality": quality, "engines": engines, "instrumental": instrumental]
+        if let cfgScale { payload["cfg_scale"] = cfgScale }
+        if let odeSteps { payload["ode_steps"] = odeSteps }
+        if let draftSteps { payload["draft_steps"] = draftSteps }
+        if let abcSampling { payload["abc_sampling"] = abcSampling }
+        if let semanticSampling { payload["semantic_sampling"] = semanticSampling }
+        send(payload)
     }
 
     /// Synthesize a song from its saved tokens: a full-quality render of a draft, or a stalled song.
-    func render(_ song: Song, engine: String, quality: String, engines: String) {
+    func render(_ song: Song, engine: String, quality: String, engines: String, odeSteps: Int? = nil, draftSteps: Int? = nil) {
         guard let i = songs.firstIndex(where: { $0.id == song.id }), !songs[i].inFlight else { return }
         songs[i].status = .queued; songs[i].detail = "queued"; songs[i].fraction = nil
         updateBusy()
-        send(["cmd": "render", "path": song.path, "engine": engine, "quality": quality, "engines": engines])
+        var payload: [String: Any] = ["cmd": "render", "path": song.path, "engine": engine, "quality": quality, "engines": engines]
+        if let odeSteps { payload["ode_steps"] = odeSteps }
+        if let draftSteps { payload["draft_steps"] = draftSteps }
+        send(payload)
     }
 
     func cancel(_ song: Song) { send(["cmd": "cancel", "path": song.path]) }
+
+    /// Move a settled song's whole folder to the Trash and remove its row. Returns an error
+    /// message when it could not be deleted. In-flight songs are refused: cancel them first.
+    @discardableResult
+    func delete(_ song: Song,
+                moveToTrash: (URL) throws -> Void = { _ = try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) -> String? {
+        guard !song.inFlight else { return "Cancel this song before deleting it." }
+        guard let i = songs.firstIndex(where: { $0.id == song.id }) else { return nil }
+        let dir = URL(fileURLWithPath: song.path).deletingLastPathComponent()
+        let name = dir.lastPathComponent
+        guard URL(fileURLWithPath: song.path).lastPathComponent == "audio.flac",
+              name.hasPrefix("song"), Int(name.dropFirst(4)) != nil else {
+            return "This row does not point to a song folder in the output directory."
+        }
+        let fm = FileManager.default
+        if fm.fileExists(atPath: dir.path) {
+            do {
+                try moveToTrash(dir)
+            } catch {
+                return "Could not move the song to the Trash: \(error.localizedDescription)"
+            }
+        }
+        songs.remove(at: i)
+        let runDir = dir.deletingLastPathComponent()
+        if let rest = try? fm.contentsOfDirectory(atPath: runDir.path), rest.isEmpty {
+            try? fm.removeItem(at: runDir)
+        }
+        sortSongs(); updateBusy()
+        append("Moved \(song.rowName) to the Trash")
+        return nil
+    }
+
+    /// Open the settings guide on a given page (used by the Help menu).
+    func openHelp(_ topic: String = "writing") {
+        helpTopic = topic
+        showHelp = true
+    }
+
+    /// Decode the song's saved sketch through every available decoder (no regeneration).
+    func startBakeoff(_ song: Song) {
+        guard !song.inFlight else { return }
+        bakeoff = WorkerEvent.BakeOff(path: song.path, stage: "started", detail: "starting", fraction: 0)
+        send(["cmd": "bakeoff", "path": song.path])
+    }
+    func dismissBakeoff() { bakeoff = nil }
+
+    /// Generate the song again at the same seed and settings with another model.
+    func rerenderWithModel(_ song: Song, model: String, engines: String) {
+        send(["cmd": "rerender_model", "path": song.path, "model": model,
+              "engines": song.quality == "draft" ? "gpu" : engines])
+    }
     var remoteRetry: (() -> Void)?             // set by the view: re-offers the phone after a refusal
     private func scheduleRemoteRetry() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.remoteRetry?() }
@@ -225,5 +372,16 @@ final class Backend: ObservableObject {
     }
     func cancelTranscription() { send(["cmd": "transcribe_cancel", "id": transcribeID]) }
     func stop() { send(["cmd": "stop"]); append("Stop sent") }
+    func restart() {
+        append("Restarting worker…")
+        process?.terminationHandler = nil
+        process?.terminate()
+        process = nil
+        stdin = nil
+        connected = false
+        runtime = nil
+        busy = false
+        start()
+    }
     func quit() { send(["cmd": "quit"]); process?.terminate() }
 }

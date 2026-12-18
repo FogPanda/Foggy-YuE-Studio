@@ -78,7 +78,7 @@ the extra 7 GB copy pushes the system into swap and multiplies run times.
 
 ## Neural Engine synthesis engine
 
-`yue2.nar.synthesize(engine="ane")` runs the 28 decoder layers of the flow-matching
+`yue2.nar.synthesize(engine="ane")` runs the decoder layers of the flow-matching
 solver on the Apple Neural Engine through the private in-memory program API
 (`src/yue2/ane/libyue2ane.m`, built with clang; no Core ML at run time; the
 in-memory descriptor, compile/load calls, IOSurface tensors and the on-disk
@@ -165,6 +165,32 @@ Four changes:
   private memory, the temp copy the framework needs is an APFS clone, and on
   machines under 24 GB only the current bucket's compiled programs are kept
   (`YUE2_ANE_KEEP_BUCKETS`). The worker also picks 512-frame VAE tiles there.
+- **Deferred VAE halo**: tiled decoding asks the decoder how much context a tile
+  needs (`required_halo`) instead of assuming 16 frames, so the YuE2-VAE-RS x3
+  decoder (60-frame halo, float32) decodes without seam errors. Select it by
+  name (`goldhub/YuE2-VAE-RS-x3/VAE-RS/YuE2-VAE-RS-x3_v3.1.safetensors`) or by a
+  local file path; `src/yue2/vae_rs.py` is the Apache-2.0 kit, credited in
+  `THIRD_PARTY_NOTICES.md`.
+- **Long-song allocator**: `torch.mps.empty_cache()` runs after each decode tile
+  and every 32 token steps, releasing the caching allocator's per-shape buffers
+  that otherwise grow with the KV cache (upstream issue #265).
+- **Native GQA on MPS**: grouped-query attention now uses `enable_gqa` when the
+  installed PyTorch supports it (probed once), instead of copying the KV heads
+  with `repeat_interleave` on every layer and step. The vectors are identical;
+  the copy was pure allocator churn on a shared-memory Mac. Older wheels keep the
+  fallback, so the 2.10 pin still works.
+- **Optional add-ons**: the writing form's "Model & decoder" section (and
+  Settings ▸ Runtime) offers the 4.6B fine-tunes, the VAE-RS x3 decoder and the
+  VAE-RS 256 chain (U1 + D256, addressed as the kit folder
+  `goldhub/YuE2-VAE-RS-x3/VAE-RS`); Settings adds the token engine
+  (`YUE2_AR_ENGINE=mlx|torch`), the decoder tile
+  (`YUE2_VAE_CORE_FRAMES=512|1024`) and idle unload (`YUE2_IDLE_UNLOAD_S`,
+  0 = never). They apply on worker restart; the defaults stay Auto, so a 16 GB
+  machine only opts into 8-bit MLX when asked.
+  The worker reports its resolved engine, tile and idle setting in the `ready`
+  event, which the pane shows with a "Restart required" badge when they drift.
+  The 256 chain tiles itself (750 latent frames per tile, in the 50 Hz frames of
+  its wide latent), so the decoder-tile setting does not apply to it.
 
 A retained temp directory does not make a later ANE compile faster
 (28.8 s vs 26.8 s for the largest program); the per-process compile remains.
@@ -228,7 +254,11 @@ inputs (`build_program(..., weights_as_inputs=True)`, MIL v6): one compile per
 bucket, and the 28 layers run as 14 calls of the same program with each layer's
 weight surfaces bound by name (`WeightSurfaces`, created once per process,
 ~2.8 GB of fp16 IOSurfaces; `YUE2_ANE_WEIGHT_POOL=n` keeps only n layers'
-surfaces and rewrites them per call).
+surfaces and rewrites them per call). The layer count comes from the model's
+config, so YuE2-RS (38 layers, ~3.8 GB of surfaces) runs too: the pool then
+defaults to 28 layers and the layers cycle through those 28 slots (layers 28+
+reuse slots 0, 1, ...), rewriting ten surfaces as the program walks the stack
+and keeping the mapped weights inside the engine's ~3.5 GiB address window.
 
 | bucket | compile before | compile now | pass before | pass now | output |
 | --- | --- | --- | --- | --- | --- |
@@ -250,6 +280,19 @@ that, 8704 x 12288, 9216 x 14336, 12288 x 4096 and 8192 x 18432 all compile;
 falls back to MLX on a refusal. Accuracy is unchanged (velocity 0.9997 on the
 20 s song, 0.9995 on the 4-minute song; latents 0.9999); the batch-axis layout
 roughly doubles the op count, so the 4-minute bucket compiles in ~47 s.
+
+**Compiler crashes stay in a child process.** `ANECCompile` is private Apple code
+and can segfault on a large graph instead of returning an error (seen in
+`ZinMirSetWorkUnitShape` after 17 minutes on the 9216 x 14336 bucket of the
+4.6B v2 model). In-process compilation now runs in a short-lived child
+(`python -m yue2.ane.compile`, bounded by `YUE2_ANE_COMPILE_TIMEOUT`, default
+900 s), so a native crash kills only the child. A crash writes
+`compile-crashed-<tag>.json` beside the bucket's `model.mil` and the song
+finishes on the GPU; the compiler service route took over 200 s on the same
+bucket, so it is not tried after a crash. The marker is scoped to the engine
+generation and OS build, so a macOS update retries the fast route, and
+`YUE2_ANE_INPROCESS=0` still forces the service route. A normal compile
+rejection keeps its existing service fallback.
 
 **8-bit token decoding in MLX.** The token loop is bound by the bytes of
 weights it streams per step (4.04 GB in bf16 at about 109 GB/s: 37 ms), so

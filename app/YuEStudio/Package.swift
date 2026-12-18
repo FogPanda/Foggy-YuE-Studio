@@ -15,6 +15,11 @@ let package = Package(
                                            // A development run is a bare executable: embed the plist that names the
                                            // microphone usage (the packaged app has its own Info.plist).
                                            "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", "Info.plist"])]
+        ),
+        .testTarget(
+            name: "YuEStudioTests",
+            dependencies: ["YuEStudio"],
+            path: "Tests/YuEStudioTests"
         )
     ],
     swiftLanguageVersions: [.v5]

@@ -69,17 +69,31 @@ def child(directory, evals, out_path):
                       "eval_ms_median": round(1000 * times[len(times) // 2], 2), "nan": bool(np.isnan(result).any())}))
 
 
+def worker_running():
+    """True when the app's long-lived worker is alive; benchmark loads engine programs."""
+    try:
+        out = subprocess.run(["pgrep", "-fl", "yue2_worker.py"], capture_output=True, text=True).stdout
+    except FileNotFoundError:
+        return False
+    return any("yue2_worker.py" in line and "compile_options_bench" not in line
+               for line in out.splitlines())
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--program", default="S512_P2048_g2")
     ap.add_argument("--variants", default="baseline,fast")
     ap.add_argument("--evals", type=int, default=20)
+    ap.add_argument("--timeout", type=int, default=300, help="seconds per variant before it is killed")
+    ap.add_argument("--force", action="store_true", help="run even if a YuE Studio worker is in flight")
     ap.add_argument("--no-eval", action="store_true")
     ap.add_argument("--child", help=argparse.SUPPRESS)
     ap.add_argument("--out", help=argparse.SUPPRESS)
     args = ap.parse_args()
     if args.child:
         return child(args.child, 0 if args.no_eval else args.evals, args.out)
+    if worker_running() and not args.force:
+        sys.exit("YuE Studio's worker is running; finish or stop its songs first, or pass --force")
     import numpy as np
     source = find_program(args.program)
     print(f"program {source}  ({json.loads((source / 'meta.json').read_text()).get('mil_ops')} MIL ops)")
@@ -96,7 +110,11 @@ def main():
             env["YUE2_ANE_COMPILER_FLAGS"] = json.dumps(flags)
         out = work / f"{name}.npy"
         cmd = [sys.executable, __file__, "--child", str(copy), "--out", str(out), "--evals", str(args.evals)] + (["--no-eval"] if args.no_eval else [])
-        proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        try:
+            proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=args.timeout)
+        except subprocess.TimeoutExpired:
+            print(f"{name:14s} FAILED: no result within {args.timeout} s (killed)")
+            continue
         line = (proc.stdout.strip().splitlines() or [""])[-1]
         if proc.returncode or not line.startswith("{"):
             print(f"{name:14s} FAILED: {(proc.stderr.strip().splitlines() or ['?'])[-1][:300]}")

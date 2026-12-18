@@ -9,8 +9,8 @@ struct LogTextView: NSViewRepresentable {
         let scroll = NSScrollView()
         let text = NSTextView()
         text.isEditable = false; text.isSelectable = true; text.isRichText = false
-        text.usesFindBar = true; text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        text.textContainerInset = NSSize(width: 6, height: 6)
+        text.usesFindBar = true; text.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        text.textContainerInset = NSSize(width: 8, height: 8)
         text.autoresizingMask = [.width]; text.isVerticallyResizable = true; text.isHorizontallyResizable = false
         text.textContainer?.widthTracksTextView = true
         scroll.documentView = text; scroll.hasVerticalScroller = true; scroll.borderType = .noBorder

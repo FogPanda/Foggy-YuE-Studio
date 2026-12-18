@@ -23,6 +23,8 @@ Requests: {"cmd": "generate", "style", "lyrics", "cot": "full|melody|off", "seed
           {"cmd": "cancel", "path"}   {"cmd": "stop"}   {"cmd": "ping"}   {"cmd": "quit"}
           {"cmd": "transcribe", "id", "audio", "task": "melody-full|melody-vocal", "offline": bool}
           {"cmd": "transcribe_cancel", "id"}
+          {"cmd": "bakeoff", "path": song directory or its audio.flac}   (decode its saved sketch with every local decoder)
+          {"cmd": "rerender_model", "path": song directory or audio.flac, "model": repo id or path, "engines": "gpu|gpu+ane"}
 Events:   {"event": "ready"}   {"event": "log", "message"}   {"event": "pong"}   {"event": "error", "message"}
           {"event": "started", "job", "output", "songs": [{"index", "seed", "path", "priority"}]}
           {"event": "stage", "path", "priority", "stage": "queued|planning|tokens|synth|decode|ready|failed|cancelled",
@@ -33,8 +35,13 @@ Events:   {"event": "ready"}   {"event": "log", "message"}   {"event": "pong"}  
           {"event": "transcribe", "id", "stage": "starting|progress|done|failed|cancelled",
            "fraction", "detail", "abc", "warnings", "output", "message", "code"}   (keyed by the
            request's client id, never by "path", so song-keyed handlers can't misapply it)
+          {"event": "bakeoff", "path", "stage": "started|progress|done|failed", "detail", "fraction",
+           "takes": [{"id": ..., "label": ..., "decoder": ..., "file": ..., "seconds": ...,
+                      "decode_seconds": ..., "s_per_audio_min": ..., "peak": ..., "rms": ...,
+                      "gain_db": ...}], "message"}
+          {"event": "rerender", "path", "stage": "started|failed", "message", "output", "model"}
 """
-import datetime as dt, itertools, json, os, subprocess, sys, threading, time, traceback
+import dataclasses, datetime as dt, itertools, json, os, subprocess, sys, threading, time, traceback
 from pathlib import Path
 os.environ.setdefault("TQDM_DISABLE", "1")          # coremltools progress bars would otherwise flood the app log
 import warnings
@@ -43,11 +50,27 @@ warnings.filterwarnings("ignore")
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_DIR = Path(os.environ.get("YUE2_OUTPUT_DIR", ROOT / "outputs" / "app"))
 PIPE = None
+PIPE_MODEL = None                                    # the checkpoint the current PIPE was built for
+DEFAULT_MODEL_ID = os.environ.get("YUE2_MODEL_ID", "m-a-p/YuE2-3B").strip() or "m-a-p/YuE2-3B"
 LOCK = threading.Lock()                              # stdout
 MODEL_LOCK = threading.Lock()                        # model load/unload and memory release
-IDLE_UNLOAD_S = float(os.environ.get("YUE2_IDLE_UNLOAD_S", 600))   # drop the model after this long idle (reloads in ~1 s)
+ALT_LOCK = threading.Lock()                          # one decoder comparison / model-switch render at a time
+ALT_ACTIVE = threading.Event()                       # exclusive work in progress: refuse new submissions
+IDLE_UNLOAD_S = float(os.environ.get("YUE2_IDLE_UNLOAD_S", 600))   # drop the model after this long idle (reloads in ~1 s); 0 keeps it
 LAST_ACTIVE = [time.time()]
 PHYSICAL_GIB = float(os.environ.get("YUE2_PHYSICAL_GIB") or os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30)
+
+
+def vae_core_frames(physical_gib=None, override=None):
+    """Decoder tile in latent frames: an explicit override, else 1024 on 24 GB+ and 512 below."""
+    if override is None:
+        try:
+            override = int(os.environ.get("YUE2_VAE_CORE_FRAMES", "0") or 0)
+        except ValueError:
+            override = 0
+    if override and override > 0:
+        return override
+    return 1024 if (PHYSICAL_GIB if physical_gib is None else physical_gib) >= 24 else 512
 CONCURRENT = os.environ.get("YUE2_PIPELINE", "1" if PHYSICAL_GIB >= 24 else "0") != "0"   # overlap the resources
 MAX_BATCH = int(os.environ.get("YUE2_MAX_BATCH", 4 if PHYSICAL_GIB >= 24 else 2))          # songs per token batch
 # Token engine: "mlx" streams 8-bit weights (2.3 GB, ~1.8x faster steps), quantized in about a
@@ -110,23 +133,56 @@ def silenced_request(request, abc, source):
     return dataclasses.replace(request, abc=silence_vocals(abc, voice), abc_open=False)
 
 
-def pipeline():
-    """The loaded pipeline (loading or reloading the model as needed). Call under MODEL_LOCK."""
-    global PIPE
+def pipeline(model_id=None):
+    """The loaded pipeline (loading or reloading the model as needed). Call under MODEL_LOCK.
+
+    ``model_id`` selects a checkpoint for one exclusive job (same-seed re-render); without it
+    the worker's configured default model is used. Changing checkpoints drops the old pipeline
+    completely first, so two models are never resident together.
+    """
+    global PIPE, PIPE_MODEL
+    import gc
+    desired = str(model_id or DEFAULT_MODEL_ID).strip() or DEFAULT_MODEL_ID
+    if PIPE is not None and PIPE_MODEL != desired:
+        log(f"Switching model to {desired}")
+        try:
+            release(deep=True)
+        except Exception as exc:
+            log(f"Model unload before switching failed: {exc}")
+        old, PIPE = PIPE, None
+        try:
+            old.close()
+        except Exception:
+            pass
+        del old
+        gc.collect()
     if PIPE is None:
         import torch
         from yue2 import YuE2Pipeline
-        device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
-        log(f"Loading YuE2 model on {device} (first run only)")
+        requested_device = os.environ.get("YUE2_DEVICE", "").strip().lower()
+        if requested_device in {"cpu", "mps", "cuda"}:
+            device = requested_device
+        elif requested_device in {"auto", ""}:
+            device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+        else:
+            device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+            log(f"Unknown YUE2_DEVICE={requested_device!r}; using {device}")
+        model_id = desired
+        vae_id = os.environ.get("YUE2_VAE_ID", "").strip() or None
+        log(f"Loading YuE2 model on {device} (first run only) — model={model_id}" + (f" vae={vae_id}" if vae_id else ""))
         t0 = time.perf_counter()
         # Apple Silicon: synthesis runs on the Neural Engine (or MLX), so only the AR path is
         # kept in PyTorch; the NAR weights are read from the checkpoint by those engines.
         lean = device == "mps" and os.environ.get("YUE2_LEAN", "1") != "0"
         # The VAE decodes in tiles; smaller tiles halve its activation peak (about 3.6 GB at 1024
         # frames) on machines where the whole memory is shared with the model.
-        PIPE = YuE2Pipeline.from_pretrained("m-a-p/YuE2-3B", device=device, progress=False, lean=lean,
-                                            vae_core_frames=1024 if PHYSICAL_GIB >= 24 else 512)
-        log(f"Physical memory {PHYSICAL_GIB:.0f} GB: {'lean' if lean else 'full'} model, VAE tile {PIPE.vae_core_frames} frames, "
+        kwargs = dict(device=device, progress=False, lean=lean, vae_core_frames=vae_core_frames())
+        if vae_id:
+            kwargs["vae"] = vae_id
+        PIPE = YuE2Pipeline.from_pretrained(model_id, **kwargs)
+        PIPE_MODEL = model_id
+        decoder = "the 256 chain (U1 + D256), self-tiled" if PIPE._chain_decoder else f"VAE tile {PIPE.vae_core_frames} frames"
+        log(f"Physical memory {PHYSICAL_GIB:.0f} GB: {'lean' if lean else 'full'} model, {decoder}, "
             f"token batches of up to {MAX_BATCH} on {'MLX with 8-bit weights' if token_engine() == 'mlx' else 'PyTorch'}, "
             f"resources {'overlap' if CONCURRENT else 'take turns'}")
         PIPE._load_model()
@@ -186,10 +242,10 @@ def trim_gpu_memory(model, why):
         log(f"Freed MLX {' and '.join(freed)} ({why})")
 
 
-def acquire_model():
+def acquire_model(model_id=None):
     with MODEL_LOCK:
         LAST_ACTIVE[0] = time.time()
-        pipe = pipeline()
+        pipe = pipeline(model_id)
         return pipe, pipe._load_model()
 
 
@@ -308,7 +364,8 @@ class Song:
     """One song on its way through the stages: a process with a priority (its arrival number)."""
     _sequence = itertools.count(1)
 
-    def __init__(self, run, index, seed, request, directory, quality, steps, limit, instrumental=False, allow_ane=True, title=""):
+    def __init__(self, run, index, seed, request, directory, quality, steps, limit, instrumental=False, allow_ane=True, title="",
+                 abc_sampling=None, semantic_sampling=None):
         self.priority = next(Song._sequence)
         self.title = title
         self.run, self.index, self.seed, self.request = run, index, seed, request
@@ -318,6 +375,8 @@ class Song:
         self.allow_ane = allow_ane                # the user's engine choice: the Neural Engine may take this song
         self.mode = request.cot
         self.needs_plan = request.cot != "off" and (request.abc is None or request.abc_open)
+        self.abc_sampling = abc_sampling          # per-run Sampling override (or None for pipeline default)
+        self.semantic_sampling = semantic_sampling
         self.cancel = threading.Event()
         self.state = QUEUED
         self.plan = None; self.codec = None; self.timing = {}; self.truncated = False
@@ -328,6 +387,8 @@ class Song:
         self.migrate = None                       # "ane" / "remote": granted that engine mid-solve
         self.migrated = False
         self.remote_failed = False                # the iPhone could not run this song's length
+        self.model = None                         # checkpoint override (same-seed re-render), else the worker default
+        self.rerender_of = None                   # source song folder for provenance in result.json
 
     @property
     def label(self):
@@ -477,12 +538,13 @@ class Scheduler:
         cand = first(SYNTH_WAIT, lambda s: not s.wants_ane or self.ane_synth is not None) if self.gpu_synth is None else None
         if q is not None and cand is not None and cand.priority < q.priority:
             q = None                                            # the synthesis candidate outranks the queue
-        # Tokenizing: the top queued song and every queued song of the same kind with it. It also
+        # Tokenizing: the top queued song and every queued song of the same kind/config with it. It also
         # starts over a lower-priority GPU synthesis, which then pauses (preemption).
         if q is not None and self.token_batch is None and (CONCURRENT or not running) \
                 and (self.gpu_synth is None or q.priority < self.gpu_synth.priority):
+            qsig = (q.mode, q.needs_plan, q.abc_sampling, q.semantic_sampling, q.request.cfg_scale, q.model)
             batch = [s for s in live if s.state == QUEUED and not s.cancel.is_set()
-                     and s.mode == q.mode and s.needs_plan == q.needs_plan][:MAX_BATCH]
+                     and (s.mode, s.needs_plan, s.abc_sampling, s.semantic_sampling, s.request.cfg_scale, s.model) == qsig][:MAX_BATCH]
             self.token_batch = batch
             for s in batch:
                 s.state = PLANNING if s.needs_plan else TOKENIZING
@@ -528,7 +590,9 @@ def save_tokens(song):
     write_json(song.directory / "request.json", song.request.to_dict())
     write_json(song.directory / "tokens.json", {"seed": song.seed, "frames": len(song.codec), "quality": song.quality,
                                                "steps": song.steps, "priority": song.priority, "truncated": bool(song.truncated),
-                                               "title": song.title, "timing": song.timing})
+                                               "title": song.title, "timing": song.timing,
+                                               "instrumental": bool(song.instrumental),
+                                               "model": song.model or DEFAULT_MODEL_ID})
 
 
 def run_batch(batch):
@@ -538,21 +602,27 @@ def run_batch(batch):
     from yue2.protocol import CODEC_OFFSET, token_prefixes
     songs = list(batch)
     try:
-        pipe, model = acquire_model()
-        # The GPU is ours now: take along any songs of the same kind that queued meanwhile (a job
+        pipe, model = acquire_model(songs[0].model)
+        # The GPU is ours now: take along any songs of the same kind/config that queued meanwhile (a job
         # submitted during the model load, or while the GPU was busy) up to the batch limit.
         with SCHED.cv:
             if SCHED.token_batch is batch:
+                q0 = songs[0]
+                qsig = (q0.mode, q0.needs_plan, q0.abc_sampling, q0.semantic_sampling, q0.request.cfg_scale, q0.model)
                 for s in sorted(SCHED.songs, key=lambda s: s.priority):
                     if len(songs) >= MAX_BATCH:
                         break
-                    if s.state == QUEUED and not s.cancel.is_set() and s.mode == songs[0].mode and s.needs_plan == songs[0].needs_plan and s not in songs:
+                    if s.state == QUEUED and not s.cancel.is_set() and s not in songs \
+                            and (s.mode, s.needs_plan, s.abc_sampling, s.semantic_sampling, s.request.cfg_scale, s.model) == qsig:
                         s.state = PLANNING if s.needs_plan else TOKENIZING
                         songs.append(s)
                 SCHED.token_batch = songs
         n = len(songs)
         tokenizer = pipe.tokenizer
         cancelled = lambda: all(s.cancel.is_set() for s in songs)
+        # Apply per-run sampling overrides for this batch (batches are grouped by config).
+        abc_sampling = songs[0].abc_sampling or pipe.generation_config.abc
+        sem_default = songs[0].semantic_sampling or pipe.generation_config.semantic
         log(f"Tokenizing batch: {[s.label for s in songs]} (priorities {[s.priority for s in songs]})")
         counts = [0] * n; last = [0.0]
 
@@ -586,7 +656,7 @@ def run_batch(batch):
             for s in songs:
                 s.set_state(PLANNING, "planning the score")
             prefixes = [token_prefixes(r, tokenizer) for r in requests]
-            rows, timing = generate_tokens(model, prefixes, pipe.generation_config.abc, [s.seed for s in songs], "abc",
+            rows, timing = generate_tokens(model, prefixes, abc_sampling, [s.seed for s in songs], "abc",
                                                    cancelled=cancelled, on_token=reporter("abc", 900, max(len(p) for p in prefixes)),
                                                    lock=TORCH_LOCK)
             from yue2.pipeline import complete_score_ids
@@ -609,7 +679,7 @@ def run_batch(batch):
         for s in songs:
             s.set_state(TOKENIZING, "generating song tokens")
         limits = [s.limit for s in songs]
-        sampling = dataclasses.replace(pipe.generation_config.semantic, max_tokens=max(limits))
+        sampling = dataclasses.replace(sem_default, max_tokens=max(limits))
 
         released = set()
         def release_song(i, tokens, t, truncated):
@@ -689,7 +759,7 @@ def precompile(song, model, why):
     if bucket in programs.loaded:
         song.program_ready.set(); return
     def work():
-        with WARMING:                                 # the compiler service is single-threaded anyway
+        with WARMING:                                 # one batch at a time: compiles are CPU-heavy and each keeps memory
             try:
                 if bucket not in programs.loaded:
                     log(f"Background: compiling Neural Engine programs for {song.label} (bucket {bucket[0]} x {bucket[1]}) {why}")
@@ -697,7 +767,7 @@ def precompile(song, model, why):
                     programs.precompile(*bucket)
                     log(f"Background: Neural Engine programs for {song.label} ready in {time.perf_counter() - t0:.0f} s")
             except Exception as exc:
-                song.program_failed = True
+                song.program_failed = True; song.wants_ane = False
                 log(f"{song.label}: the Neural Engine cannot compile its program ({brief(exc)})")
                 log_full_error("Neural Engine compiler said", exc)
             finally:
@@ -706,24 +776,82 @@ def precompile(song, model, why):
     threading.Thread(target=work, daemon=True).start()
 
 
+def precompile_waiting(model, why):
+    """Compile every distinct bucket already queued behind the song now solving.
+
+    In-process compiles no longer go through the single-threaded compiler service, so a
+    mixed-length queue would otherwise pay a fresh compile for each length. One pass over
+    the waiting songs warms all of them while the current song keeps the engine busy.
+    """
+    from yue2.ane import runtime as ane_runtime
+    programs = ane_runtime.programs_for(model)
+    with SCHED.cv:
+        waiting = [s for s in sorted(SCHED.songs, key=lambda s: s.priority)
+                   if s.state == SYNTH_WAIT and s.wants_ane and not s.program_ready.is_set()]
+    if not waiting:
+        return
+
+    def work():
+        with WARMING:
+            seen = set()
+            for song in waiting:
+                try:
+                    S, P = song.frames + 2, len(song.plan.prefix) + song.frames + 1
+                    bucket = ane_runtime.buckets_for((S, P))
+                    if bucket in seen:
+                        song.program_ready.set(); continue
+                    seen.add(bucket)
+                    if bucket in programs.loaded:
+                        song.program_ready.set(); continue
+                    log(f"Background: compiling Neural Engine programs for {song.label} (bucket {bucket[0]} x {bucket[1]}) {why}")
+                    t0 = time.perf_counter()
+                    programs.precompile(*bucket)
+                    log(f"Background: Neural Engine programs for {song.label} ready in {time.perf_counter() - t0:.0f} s")
+                except Exception as exc:
+                    song.program_failed = True; song.wants_ane = False
+                    log(f"{song.label}: the Neural Engine cannot compile its program ({brief(exc)})")
+                    log_full_error("Neural Engine compiler said", exc)
+                finally:
+                    song.program_ready.set()
+                    SCHED.tick()
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def fall_back_to_gpu(song, exc):
+    """Return a song the Neural Engine could not finish to the GPU queue.
+
+    The Neural Engine is an accelerator, not a requirement: a compiler rejection or a solve
+    failure (engine error, bounds bug) must not fail the song. The GPU lane uses a separate
+    code path and its own weights, so it can always retry the same plan and seed.
+    """
+    if isinstance(exc, RuntimeError) and str(exc).startswith("compile"):
+        log(f"The Neural Engine cannot compile programs for {song.label} ({brief(exc)}); it will use the GPU")
+        log_full_error("Neural Engine compiler said", exc)
+    else:
+        log(f"The Neural Engine failed on {song.label} ({brief(exc)}); it will use the GPU")
+        log_full_error("Neural Engine error", exc)
+    song.wants_ane = False; song.program_failed = True
+    with SCHED.cv:
+        SCHED.ane_synth = None; SCHED.ane_prefill = False
+    song.set_state(SYNTH_WAIT, "waiting for the GPU", engine="mlx")
+    SCHED.tick()
+
+
 def run_ane(song):
     """Synthesize on the Neural Engine."""
     from yue2.nar import synthesize
     try:
-        pipe, model = acquire_model()
+        pipe, model = acquire_model(song.model)
         kwargs, audio_s, _ = synth_common(song, model, pipe)
         log(f"Synthesizing {song.label} on the Neural Engine: about {audio_s:.0f} s of audio, {song.quality} quality ({song.steps} steps)")
         song.set_state(SYNTHING, "preparing", engine="ane")
         warmed = [False]
         on_nar = kwargs["on_progress"]
         def on_nar_warm(done, total):
-            if not warmed[0]:                          # solving: compile the next Neural Engine song's program meanwhile
+            if not warmed[0]:                          # solving: compile the programs of every Neural Engine song waiting behind this one
                 warmed[0] = True
-                with SCHED.cv:
-                    nxt = next((s for s in sorted(SCHED.songs, key=lambda s: s.priority)
-                                if s.state == SYNTH_WAIT and s.wants_ane and not s.program_ready.is_set()), None)
-                if nxt is not None:
-                    precompile(nxt, model, "while the current song solves")
+                precompile_waiting(model, "while the current song solves")
             on_nar(done, total)
         def on_phase(text):
             song.progress(0.0, text)
@@ -735,19 +863,19 @@ def run_ane(song):
         t0 = time.perf_counter()
         try:
             latents = synthesize(model, song.plan.prefix, song.codec, song.seed, engine="ane", offload_ar=pipe.offload_ar, **kwargs)
-        except RuntimeError as exc:
-            if not str(exc).startswith("compile"):
-                raise
-            # The compiler rejects some very large shapes; the song goes back to wait for the GPU.
-            log(f"The Neural Engine cannot compile programs for {song.label} ({brief(exc)}); it will use the GPU")
-            log_full_error("Neural Engine compiler said", exc)
-            song.wants_ane = False; song.program_failed = True
-            with SCHED.cv:
-                SCHED.ane_synth = None; SCHED.ane_prefill = False
-            song.set_state(SYNTH_WAIT, "waiting for the GPU", engine="mlx")
-            SCHED.tick(); return
+        except InterruptedError:
+            raise
+        except Exception as exc:
+            fall_back_to_gpu(song, exc)
+            return
         song.latents = latents.detach().float().cpu().numpy()
         song.nar_seconds = time.perf_counter() - t0
+        from yue2.ane import runtime as ane_runtime
+        S, P = ane_runtime.buckets_for((len(song.codec) + 2, len(song.plan.prefix) + len(song.codec) + 1))
+        route = ane_runtime.programs_for(model).timing.get((S, P), {})
+        if route:
+            log(f"Neural Engine program {S} x {P}: {route.get('route', '?')} route, "
+                f"compiled in {route.get('compile_seconds', 0):.1f} s")
         log(f"Synthesis of {song.label} done in {song.nar_seconds:.0f} s ({song.nar_seconds / audio_s:.1f} s per second of audio, "
             f"{song.steps} steps, ane)")
         with SCHED.cv:
@@ -777,7 +905,7 @@ def run_remote(song):
                 SCHED.remote_synth = None
             SCHED.ane_prefill = False
     try:
-        pipe, model = acquire_model()
+        pipe, model = acquire_model(song.model)
         kwargs, audio_s, _ = synth_common(song, model, pipe)
         if client is None:
             raise RemoteError("the iPhone is no longer connected")
@@ -827,7 +955,7 @@ def run_gpu(song):
     scheduler grants it, and pauses between steps whenever the GPU is wanted elsewhere."""
     from yue2.nar_switch import synthesize_switchable
     try:
-        pipe, model = acquire_model()
+        pipe, model = acquire_model(song.model)
         kwargs, audio_s, _ = synth_common(song, model, pipe)
         kwargs["on_phase"] = lambda text: song.progress(0.0, text)
         song.used_engine = "mlx"
@@ -900,7 +1028,7 @@ def run_render(song):
     from yue2.pipeline import SemanticResult, SongResult
     from yue2.storage import identity
     try:
-        pipe, _ = acquire_model()
+        pipe, _ = acquire_model(song.model)
         song.set_state(RENDERING, "decoding waveform", engine=song.used_engine)
         rate, seen = Rate(), [0]
         rate.add(0)
@@ -928,7 +1056,10 @@ def run_render(song):
             (directory / "audio.flac").replace(directory / "draft.flac")      # keep the preview beside the final render
         result = result_song.save_artifacts(directory)
         result.update({"quality": song.quality, "ode_steps": song.steps, "nar_engine": song.used_engine, "priority": song.priority,
-                       "title": song.title})
+                       "title": song.title, "model": song.model or PIPE_MODEL or DEFAULT_MODEL_ID,
+                       "instrumental": bool(song.instrumental)})
+        if song.rerender_of:
+            result["rerender_of"] = song.rerender_of
         (directory / "result.json").write_text(json.dumps(result, indent=2))
         length = len(audio) / 48000
         log(f"Saved {directory / 'audio.flac'} ({length:.1f} s, {song.quality})")
@@ -958,15 +1089,31 @@ def slug(title, limit=40):
     return text[:limit].rstrip("-")
 
 
+def _sampling_from_dict(data, default):
+    if not isinstance(data, dict):
+        return default
+    try:
+        return dataclasses.replace(default, **{k: data[k] for k in data if k in default.__dataclass_fields__})
+    except Exception:
+        return default
+
+
 def steps_for(quality, req):
     if quality == "draft":
         return max(1, min(int(req.get("draft_steps", 8)), 32))
     from yue2.protocol import GenerationConfig
+    if req.get("ode_steps") is not None:
+        try:
+            return max(1, min(int(req.get("ode_steps")), 128))
+        except Exception:
+            pass
     return (PIPE.generation_config if PIPE is not None else GenerationConfig()).ode_steps
 
 
 def submit_generate(req):
-    from yue2.protocol import SongRequest
+    from yue2.protocol import GenerationConfig, SongRequest
+    if ALT_ACTIVE.is_set():
+        raise RuntimeError("Another model is loaded for a re-render; wait for it to finish")
     n = int(req.get("batch", 1)); mode = req.get("cot", "full")
     style, lyrics = req["style"].strip(), req["lyrics"].strip()
     instrumental = bool(req.get("instrumental"))
@@ -995,11 +1142,22 @@ def submit_generate(req):
         STAMPS.add(out_root)
     steps = steps_for(quality, req)
     limit = max(1, min(int(req.get("max_tokens", 9000)), 9000))
+    defaults = (PIPE.generation_config if PIPE is not None else GenerationConfig())
+    abc_sampling = _sampling_from_dict(req.get("abc_sampling"), defaults.abc)
+    semantic_sampling = _sampling_from_dict(req.get("semantic_sampling"), defaults.semantic)
+    cfg_scale = req.get("cfg_scale", None)
     songs = []
     for i, seed in enumerate(seeds):
+        req_kwargs = {"cfg_scale": 1.0} if mode == "off" and cfg_scale is None else {}
+        if cfg_scale is not None:
+            try:
+                req_kwargs["cfg_scale"] = float(cfg_scale)
+            except Exception:
+                pass
         request = SongRequest(style=style, lyrics=lyrics, cot=mode, seed=seed, abc=abc, abc_open=abc_open,
-                              id=f"song{i + 1}", **({"cfg_scale": 1.0} if mode == "off" else {}))
-        songs.append(Song(stamp, i + 1, seed, request, out_root / f"song{i + 1}", quality, steps, limit, instrumental, allow_ane, title))
+                              id=f"song{i + 1}", **req_kwargs)
+        songs.append(Song(stamp, i + 1, seed, request, out_root / f"song{i + 1}", quality, steps, limit,
+                          instrumental, allow_ane, title, abc_sampling=abc_sampling, semantic_sampling=semantic_sampling))
     emit(event="started", job=stamp, output=str(out_root), title=title,
          songs=[{"index": s.index, "seed": s.seed, "path": s.path, "priority": s.priority} for s in songs])
     log(f"Queued {stamp}: {n} song(s), {quality} quality ({steps} steps, {'GPU + Neural Engine' if allow_ane else 'GPU only'}), "
@@ -1012,6 +1170,8 @@ def submit_render(req):
     tokens were saved but never synthesized. Same tokens, seed and noise."""
     import numpy as np
     from yue2.pipeline import SymbolicPlan
+    if ALT_ACTIVE.is_set():
+        raise RuntimeError("Another model is loaded for a re-render; wait for it to finish")
     directory = Path(req["path"])
     if not directory.is_dir():
         # The app addresses songs by their audio.flac path even when the file
@@ -1041,6 +1201,142 @@ def submit_render(req):
     log(f"Queued {song.label} for {quality} synthesis ({song.steps} steps, {'GPU + Neural Engine' if allow_ane else 'GPU only'}, "
         f"priority {song.priority}): about {len(codec) / 25:.0f} s of audio")
     SCHED.submit([song])
+
+
+def run_bakeoff(req):
+    """Decode one song's saved sketch through every available decoder, loudness-matched, into
+    takes beside the song. Runs on the CPU only when nothing is generating, so a live render
+    is never disturbed."""
+    from yue2 import bakeoff
+    raw = str(req.get("path", ""))
+    directory = Path(raw)
+    if not directory.is_dir():
+        directory = directory.parent
+    song_path = str(directory / "audio.flac")
+
+    def failed(message):
+        emit(event="bakeoff", path=song_path, stage="failed", message=message)
+        log(f"Decoder comparison failed: {message}")
+
+    if not ALT_LOCK.acquire(blocking=False):
+        failed("Another decoder comparison or re-render is already running")
+        return
+    try:
+        with SCHED.cv:
+            busy = bool(SCHED.songs)
+        if busy:
+            failed("Wait for the current songs to finish before comparing decoders")
+            return
+        ALT_ACTIVE.set()
+        emit(event="bakeoff", path=song_path, stage="started", detail="loading the saved sketch", fraction=0.0)
+        def on_progress(fraction, detail):
+            emit(event="bakeoff", path=song_path, stage="progress", detail=detail, fraction=fraction)
+        try:
+            meta = bakeoff.run(directory, device="cpu", on_progress=on_progress)
+        except Exception as exc:
+            traceback.print_exc(file=sys.stderr)
+            failed(f"{type(exc).__name__}: {exc}")
+            return
+        emit(event="bakeoff", path=song_path, stage="done", fraction=1.0, detail="done",
+             takes=meta["takes"], seconds=meta.get("seconds"),
+             message=f"Saved {len(meta['takes'])} loudness-matched takes")
+        log(f"Decoder comparison for {directory.parent.name}/{directory.name}: "
+            f"{len(meta['takes'])} takes saved to {directory / 'takes'}")
+    finally:
+        ALT_ACTIVE.clear()
+        ALT_LOCK.release()
+
+
+def run_rerender(req):
+    """Generate a song again at the same seed and settings with another model.
+
+    Exclusive: refused while anything is live or another comparison/re-render runs, so the
+    current model is never pulled out from under an active render. The new song goes into a
+    new run folder; the original stays untouched. The alternate model is dropped when done,
+    so the next normal job loads the worker's configured model again.
+    """
+    from yue2 import alternate
+    global PIPE, PIPE_MODEL
+    raw = str(req.get("path", ""))
+    directory = Path(raw)
+    if not directory.is_dir():
+        directory = directory.parent
+    song_path = str(directory / "audio.flac")
+
+    def failed(message):
+        emit(event="rerender", path=song_path, stage="failed", message=message)
+        log(f"Re-render not started: {message}")
+
+    model_id = str(req.get("model", "")).strip()
+    if not model_id:
+        failed("No model chosen")
+        return
+    if not ALT_LOCK.acquire(blocking=False):
+        failed("Another decoder comparison or re-render is already running")
+        return
+    try:
+        with SCHED.cv:
+            busy = bool(SCHED.songs)
+        if busy:
+            failed("Wait for the current songs to finish before re-rendering with another model")
+            return
+        ALT_ACTIVE.set()
+        try:
+            info = alternate.build_request(directory, model_id=model_id)
+        except Exception as exc:
+            failed(f"{type(exc).__name__}: {exc}")
+            return
+        quality = info["quality"]
+        allow_ane = (req.get("engines") or ("gpu+ane" if quality == "full" else "gpu")) != "gpu"
+        title = info["title"].strip()
+        label = alternate.model_short_label(model_id)
+        display_title = f"{title} ({label})" if title else label
+        with STAMPS_LOCK:
+            stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + (slug(f"{title} {label}") or slug(label) or "rerender")
+            out_root = OUTPUT_DIR / stamp
+            with SCHED.cv:
+                taken = {s.directory.parent for s in SCHED.songs} | STAMPS
+            while out_root in taken or out_root.exists():
+                stamp += "b"; out_root = OUTPUT_DIR / stamp
+            STAMPS.add(out_root)
+        sem = info["semantic_sampling"]
+        limit = max(1, min(int(sem.max_tokens), 9000)) if sem is not None else 9000
+        song = Song(stamp, 1, info["seed"], info["request"], out_root / "song1", quality, info["steps"], limit,
+                    instrumental=bool(info.get("instrumental")), allow_ane=allow_ane, title=display_title,
+                    abc_sampling=info["abc_sampling"], semantic_sampling=info["semantic_sampling"])
+        song.model = model_id
+        song.rerender_of = str(directory)
+        emit(event="started", job=stamp, output=str(out_root), title=display_title,
+             songs=[{"index": 1, "seed": song.seed, "path": song.path, "priority": song.priority}])
+        emit(event="rerender", path=song_path, stage="started", detail=display_title, output=str(out_root), model=model_id)
+        log(f"Re-rendering {directory.parent.name}/{directory.name} with {model_id} at the same seed "
+            f"{song.seed} ({quality} quality, {song.steps} steps, {'GPU + Neural Engine' if allow_ane else 'GPU only'})")
+        SCHED.submit([song])
+        while True:
+            with SCHED.cv:
+                live = song in SCHED.songs
+            if not live:
+                break
+            time.sleep(0.5)
+        try:
+            with MODEL_LOCK:
+                if PIPE is not None and PIPE_MODEL != DEFAULT_MODEL_ID:
+                    with TORCH_LOCK:
+                        release(deep=True)
+                    old, PIPE = PIPE, None
+                    PIPE_MODEL = None
+                    try:
+                        old.close()
+                    except Exception:
+                        pass
+                    del old
+                    import gc
+                    gc.collect()
+        except Exception as exc:
+            log(f"Model cleanup after re-render failed: {exc}")
+    finally:
+        ALT_ACTIVE.clear()
+        ALT_LOCK.release()
 
 
 def submit(req):
@@ -1186,6 +1482,8 @@ def release(deep=False):
 
 
 def idle_watch():
+    if IDLE_UNLOAD_S <= 0:                     # "Never": the model stays loaded until quit
+        return
     while True:
         time.sleep(30)
         if PIPE is not None and PIPE._model is not None and time.time() - LAST_ACTIVE[0] > IDLE_UNLOAD_S:
@@ -1199,7 +1497,11 @@ def idle_watch():
 # ── Main loop ────────────────────────────────────────────────────────────────
 
 def main():
-    emit(event="ready", root=str(ROOT), concurrent=CONCURRENT, max_batch=MAX_BATCH)
+    emit(event="ready", protocol=1, root=str(ROOT), concurrent=CONCURRENT, max_batch=MAX_BATCH,
+         model=os.environ.get("YUE2_MODEL_ID", "m-a-p/YuE2-3B"),
+         vae=os.environ.get("YUE2_VAE_ID", ""),
+         device=os.environ.get("YUE2_DEVICE", "auto") or "auto",
+         engine=AR_ENGINE, vae_core_frames=vae_core_frames(), idle_unload_s=int(IDLE_UNLOAD_S))
     threading.Thread(target=idle_watch, name="idle_watch", daemon=True).start()
     for line in sys.stdin:
         line = line.strip()
@@ -1230,6 +1532,10 @@ def main():
             threading.Thread(target=run_transcribe, args=(req,), daemon=True).start()
         elif cmd == "transcribe_cancel":
             cancel_transcribe()
+        elif cmd == "bakeoff":
+            threading.Thread(target=run_bakeoff, args=(req,), daemon=True).start()
+        elif cmd == "rerender_model":
+            threading.Thread(target=run_rerender, args=(req,), daemon=True).start()
         else:
             emit(event="error", message=f"unknown command {cmd}")
 

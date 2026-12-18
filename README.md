@@ -18,7 +18,19 @@ This project has been listed in [awesome-YuE](https://github.com/RevolutionLA/aw
   live throughput for each stage. Finished songs stay listed across restarts; songs whose tokens
   were saved but never synthesized can be finished later.
 - **Draft in minutes, render when you like it.** Drafts use 8 solver steps on the GPU; "Render
-  full quality" reuses the same tokens and seed at 32 steps on the Neural Engine.
+  full quality" reuses the same tokens and seed at 32 steps on the Neural Engine. Presets at 12
+  and 16 steps are nearly indistinguishable and take about half the time.
+- **Choose the model and decoder.** The model field accepts YuE2-3B, the deeper 38-layer
+  YuE2-RS-FTW-4.6B (v1 or the current v2), or a local folder; the decoder field accepts the
+  stock VAE, the grown YuE2-VAE-RS x3 (cleaner highs, float32, about twice the decode time) or
+  the YuE2-VAE-RS 256 chain (U1 + D256, the author's cleanest decoder, about 850 MB of extra
+  weights and a slower decode). They sit in the writing form's "Model & decoder" section and
+  in Settings ▸ Runtime (Cmd-,), and apply after a worker restart.
+- **Optional add-ons.** Settings ▸ Runtime exposes the token engine (MLX 8-bit or
+  PyTorch), the decoder tile size (512 or 1024 latent frames), and idle unload, plus one-click
+  selections for the 4.6B model and the VAE-RS x3 decoder. Defaults stay on Auto, so a 16 GB Mac
+  only opts into the faster 8-bit path when you choose it. The pane shows what Auto resolved to
+  and a "Restart required" badge when a change is waiting.
 - **Instrumental switch** for songs without vocals.
 - **First-run installer**: a private Python runtime, this package, and the model weights (about
   7 GB), installed once under Application Support. The weights can live elsewhere, such as an
@@ -48,6 +60,7 @@ Applications, launch it and press Install.
   and a **lean loader** that keeps only the autoregressive path in PyTorch (`src/yue2/lean.py`).
 
 Design notes and measurements: [docs/apple-silicon.md](docs/apple-silicon.md).
+Dependency pins and their security rationale: [docs/dependencies.md](docs/dependencies.md).
 
 ## How this relates to YuE2
 

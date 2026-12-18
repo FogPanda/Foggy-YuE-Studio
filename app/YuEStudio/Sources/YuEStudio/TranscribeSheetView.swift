@@ -85,20 +85,26 @@ struct TranscribeSheetView: View {
                 Text(message).foregroundStyle(.red).font(.caption)
             }
             Button("Install transcription support") { sheetsage.install() }.buttonStyle(.borderedProminent)
+                .help("Install SheetSage2, the transcription model and its own Python environment, on first use.")
         }
     }
 
     @ViewBuilder private var progressPhase: some View {
         Picker("Melody", selection: $storedTask) { Text("Full melody").tag("melody-full"); Text("Vocal only").tag("melody-vocal") }
             .pickerStyle(.segmented).disabled(backend.transcribe == .transcribing)
+            .help("Full melody transcribes all instruments together. Vocal only focuses on the sung line.")
         if backend.transcribe == .transcribing {
             if let f = backend.transcribeFraction { ProgressView(value: f) } else { ProgressView() }
             Text(backend.transcribeDetail).font(.caption).foregroundStyle(.secondary)
-            if backend.busy { Text("Songs are generating — transcription shares the machine and both will be slower.").font(.caption).foregroundStyle(.orange) }
+            if backend.busy {
+                Text("Songs are generating — transcription shares the machine and both will be slower.").font(.caption).foregroundStyle(.orange)
+                    .help("Transcription and song generation share the same GPU and memory, so both slow down while they overlap.")
+            }
         } else if !backend.connected {
             Text("Worker not connected").foregroundStyle(.red).font(.caption)
         } else {
             Button("Transcribe") { start() }.buttonStyle(.borderedProminent)
+                .help("Send the recording to SheetSage2 and show the melody score for review.")
         }
     }
 
@@ -116,18 +122,21 @@ struct TranscribeSheetView: View {
             Text("The file could not be decoded (protected or unsupported) — export it as WAV or M4A first.").font(.caption).foregroundStyle(.secondary)
         }
         Button("Retry") { start() }.disabled(!backend.connected)
+            .help("Try the transcription again with the same recording and settings.")
     }
 
     private var bottomBar: some View {
         HStack {
             if backend.transcribe == .review {
                 Button("Reveal artifacts") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: backend.transcribeOutput)]) }
+                    .help("Show the transcription files in Finder.")
             }
             if hum && backend.transcribe == .review {
                 Picker("", selection: $openScore) {
                     Text("Continue from my hum").tag(true)
                     Text("Song is exactly my hum").tag(false)
                 }.pickerStyle(.segmented).frame(width: 340).labelsHidden()
+                    .help("Choose whether the song continues from your hummed opening or stays exactly as hummed.")
             }
             Spacer()
             Button(backend.transcribe == .review ? "Discard" : "Cancel") {
@@ -135,6 +144,7 @@ struct TranscribeSheetView: View {
                 backend.transcribe = .idle
                 dismiss()
             }.keyboardShortcut(.cancelAction)
+                .help(backend.transcribe == .review ? "Close without using this melody." : "Close the sheet and cancel any running transcription.")
             if backend.transcribe == .review {
                 Button("Use melody") {
                     abc = editedABC
@@ -143,6 +153,7 @@ struct TranscribeSheetView: View {
                     backend.transcribe = .idle
                     dismiss()
                 }.buttonStyle(.borderedProminent).disabled(editedABC.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .help("Put the edited melody into the form's ABC score and switch Planning to melody.")
             }
         }
     }

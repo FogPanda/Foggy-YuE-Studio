@@ -54,6 +54,66 @@ def resolve_model(model, revision=None, local_files_only=False, token=None, cach
                                       ["licenses/" + name for name in sorted(MODEL_LICENSES)]))
 
 
+CHAIN_PATTERNS = (re.compile(r"U1.*\.safetensors$", re.I), re.compile(r"D256.*\.safetensors$", re.I))
+
+
+def chain_files(path):
+    """(U1, D256) for a folder holding the YuE2-VAE-RS 256 chain, else None.
+
+    The chain is two files, so unlike the single-file x3 decoders it is addressed as the
+    folder that contains them.
+    """
+    path = Path(path)
+    if not path.is_dir():
+        return None
+    found = {}
+    for file in path.iterdir():
+        if not file.is_file():
+            continue
+        for key, pattern in zip(("u1", "d256"), CHAIN_PATTERNS):
+            if key not in found and pattern.search(file.name):
+                found[key] = file
+    if len(found) == 2:
+        return found["u1"].resolve(), found["d256"].resolve()
+    return None
+
+
+def resolve_vae(value, revision=None, local_files_only=False, token=None, cache_dir=None, **kwargs):
+    """Resolve a VAE directory, a local decoder file, or a Hub-relative path.
+
+    YuE2-VAE-RS is published inside a repository subfolder. A file name selects one
+    decoder, e.g. ``goldhub/YuE2-VAE-RS-x3/VAE-RS/YuE2-VAE-RS-x3_v3.1.safetensors``;
+    a bare subfolder selects the 256 chain (U1 + D256) held there, e.g.
+    ``goldhub/YuE2-VAE-RS-x3/VAE-RS``. In both cases the first two path segments name
+    the repository and the rest is downloaded on demand.
+    """
+    path = Path(value).expanduser()
+    if path.is_file() or path.is_dir():
+        return path.resolve()
+    text = str(value)
+    if text.endswith(".safetensors"):
+        parts = [part for part in text.split("/") if part]
+        if len(parts) >= 3 and not path.is_absolute() and not text.startswith("."):
+            from huggingface_hub import hf_hub_download
+            return Path(hf_hub_download("/".join(parts[:2]), "/".join(parts[2:]), revision=revision,
+                                        local_files_only=local_files_only, token=token, cache_dir=cache_dir))
+        raise FileNotFoundError(f"no such decoder file: {path}")
+    parts = [part for part in text.split("/") if part]
+    if len(parts) >= 3 and not path.is_absolute() and not text.startswith("."):
+        from huggingface_hub import snapshot_download
+        repository, subfolder = "/".join(parts[:2]), "/".join(parts[2:])
+        root = Path(snapshot_download(repository, revision=revision, local_files_only=local_files_only,
+                                      token=token, cache_dir=cache_dir,
+                                      allow_patterns=[f"{subfolder}/*U1*.safetensors",
+                                                      f"{subfolder}/*D256*.safetensors"]))
+        folder = (root / subfolder).resolve()
+        if chain_files(folder) is None:
+            raise FileNotFoundError(f"{text}: no 256 chain (U1 + D256) in that folder")
+        return folder
+    return resolve_model(value, revision=revision, local_files_only=local_files_only, token=token,
+                         cache_dir=cache_dir, **kwargs)
+
+
 def copy_model_files(source, destination):
     """Export a model to an empty directory with a documented file boundary."""
     source, destination = Path(source).resolve(), Path(destination)
@@ -104,6 +164,10 @@ def copy_model_files(source, destination):
 
 def model_identity(path, verify=True):
     path = Path(path)
+    if path.is_file():
+        # A single decoder file (YuE2-VAE-RS ships its config in the safetensors metadata).
+        return {"files": {path.name: {"sha256": sha256_file(path), "bytes": path.stat().st_size}},
+                "config_sha256": None}
     manifest = path / "weights_manifest.json"
     expected = json.loads(manifest.read_text()) if manifest.exists() else None
     files = sorted(path.glob("*.safetensors"))
@@ -119,7 +183,10 @@ def model_identity(path, verify=True):
         entries[file.name] = {"sha256": digest, "bytes": file.stat().st_size}
     if expected is not None and set(entries) != set(expected.get("files", {})):
         raise ValueError("Weight manifest has missing or unexpected shards")
-    return {"files": entries, "config_sha256": sha256_file(path / "config.json")}
+    config = path / "config.json"
+    # Decoder folders (the 256 chain's U1 + D256) carry their provenance in the safetensors
+    # metadata, not a config.json.
+    return {"files": entries, "config_sha256": sha256_file(config) if config.is_file() else None}
 
 
 def collect_hashes(directory, exclude=("result.json",)):

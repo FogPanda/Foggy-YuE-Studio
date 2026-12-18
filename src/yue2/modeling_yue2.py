@@ -17,11 +17,33 @@ from transformers.cache_utils import DynamicCache
 from transformers.modeling_outputs import CausalLMOutputWithPast
 
 
+_MPS_GQA = None
+
+
+def _mps_gqa_supported():
+    """Probe once whether this PyTorch's MPS SDPA accepts enable_gqa.
+
+    Older releases reject it, so the fallback below expands the KV heads instead.
+    Native GQA avoids a repeated KV copy per layer and step, which is the main
+    source of allocator growth on a shared-memory Mac.
+    """
+    global _MPS_GQA
+    if _MPS_GQA is None:
+        try:
+            probe = torch.zeros(1, 2, 1, 8, device="mps")
+            single = torch.zeros(1, 1, 1, 8, device="mps")
+            F.scaled_dot_product_attention(probe, single, single, enable_gqa=True)
+            _MPS_GQA = True
+        except Exception:
+            _MPS_GQA = False
+    return _MPS_GQA
+
+
 def sdpa(query, key, value, *, attn_mask=None, is_causal=False):
     """Use native grouped-query attention, including a portable MPS fallback."""
     grouped = query.shape[1] != key.shape[1]
-    if grouped and query.device.type == "mps":
-        # PyTorch's MPS attention does not implement enable_gqa on every release.
+    if grouped and query.device.type == "mps" and not _mps_gqa_supported():
+        # Older MPS releases reject enable_gqa: expand the KV heads instead.
         groups = query.shape[1] // key.shape[1]
         key = key.repeat_interleave(groups, dim=1)
         value = value.repeat_interleave(groups, dim=1)

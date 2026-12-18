@@ -24,8 +24,10 @@ struct SetupView: View {
                 if case .failed(let message) = installer.state {
                     Text(message).foregroundStyle(.red); Spacer()
                     Button("Retry") { installer.install() }.buttonStyle(.borderedProminent)
+                        .help("Try the installation again from the beginning.")
                 } else if installer.state == .needed {
                     Spacer(); Button("Install") { installer.install() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                        .help("Download the runtime and model weights into the chosen models folder. Needs about 10 GB of disk space and an internet connection.")
                 } else { Spacer(); ProgressView().controlSize(.small) }
             }
         }

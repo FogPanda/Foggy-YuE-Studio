@@ -318,6 +318,8 @@ def _run(model, cache, ids, allowed, positions, real, prefixes, lengths, samplin
                                 "output_tps": len(histories[i]) / elapsed, "prefix_tokens": lengths[i], "cfg_branches": 1,
                                 "execution": "eager_batched", "batch_size": n, "batch_index": i, "truncated": True})
             steps = step + 1
+            if device.type == "mps" and step and step % 32 == 0:
+                torch.mps.empty_cache()               # long songs: release the allocator's per-size buffers
             if all(done) or step + 1 >= sampling.max_tokens:
                 break
             with lock:

@@ -74,6 +74,7 @@ struct Song: Identifiable, Equatable {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
     var hasRequest: Bool { FileManager.default.fileExists(atPath: directory.appendingPathComponent("request.json").path) }
+    var hasLatent: Bool { FileManager.default.fileExists(atPath: directory.appendingPathComponent("latent.npy").path) }
 
     /// Songs on disk under the output folder: <run>/song<N>/ with audio.flac (ready) or only saved
     /// tokens (stalled: can be synthesized later) plus their sidecar files.

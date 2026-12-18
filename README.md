@@ -10,8 +10,6 @@ launch. What this repository adds is the app, the pipeline that keeps the GPU an
 Engine busy at the same time, and the engines that make the model run well on Apple Silicon.
 
 
-This project has been listed in [awesome-YuE](https://github.com/RevolutionLA/awesome-YuE). 
-
 ## The app
 
 - **Queue songs and watch them move** through Planning, Tokenizing, Synthing and Rendering, with

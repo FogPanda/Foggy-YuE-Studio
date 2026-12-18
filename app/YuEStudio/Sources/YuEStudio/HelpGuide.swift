@@ -34,6 +34,10 @@ enum HelpGuide {
                           text: "Describe the genre, mood, instruments, production and vocal character in plain words. Commas or separate lines both work. This is the main steering wheel for how the song sounds."),
                 HelpEntry(name: "Lyrics",
                           text: "Type or paste lyrics with section markers such as [Verse], [Chorus] and [Bridge]. The model follows the sections and words. Short or empty lyrics give it less to work with."),
+                HelpEntry(name: "Lyrics helper",
+                          text: "The small line under the lyrics editor counts lines, sections, words and an approximate syllable total. It is writing feedback only; it does not change what the model receives."),
+                HelpEntry(name: "Insert section",
+                          text: "Append a section marker such as [Chorus] or [Bridge] to the end of the lyrics, so you can type that section underneath."),
                 HelpEntry(name: "Write lyrics",
                           text: "Asks the Mac's on-device language model to draft lyrics from your style, title and optional 'about' note. It uses the same GPU as song generation, so it waits until the queue is empty."),
                 HelpEntry(name: "What should the song be about?",
@@ -289,6 +293,30 @@ enum HelpGuide {
                           text: "The action bar at the bottom of the form shows the current stage and a progress bar; each row shows its own stage track. A row saying 'Tokens saved · not synthesized yet' is not running; press Synthesize to finish it later."),
                 HelpEntry(name: "If it still feels stuck",
                           text: "Check that the worker is connected (green dot) and look at the Log panel for messages. Pressing Generate again adds another run to the queue rather than speeding up the current one. Stop all cancels the queue; Restart worker reloads settings and also stops the queue.")
+            ]
+        ),
+        HelpTopic(
+            id: "studio",
+            title: "Themes, projects & extras",
+            icon: "paintpalette",
+            intro: "Ways to make the studio feel like yours and keep an eye on songs without changing how generation works.",
+            entries: [
+                HelpEntry(name: "Appearance themes",
+                          text: "Open Settings (Cmd-,) and choose Appearance. Theme presets set an accent colour and a light, dark or system look. Themes are only visual; songs and renders are unchanged."),
+                HelpEntry(name: "Accent colour",
+                          text: "Pick a custom accent colour for buttons, sliders and highlights. It is remembered locally with your theme."),
+                HelpEntry(name: "Appearance",
+                          text: "Follow System matches the Mac's light/dark setting. Light or Dark keeps this studio in that appearance even when the Mac changes."),
+                HelpEntry(name: "Project folders",
+                          text: "Projects are lightweight labels for grouping songs in the list. They never move, copy or delete song folders on disk, and deleting a project leaves every song intact."),
+                HelpEntry(name: "Move to project",
+                          text: "From a song's ⋯ menu, choose Move to project to put it in a project folder or remove it from every project. Cancelling or deleting a song keeps project labels tidy."),
+                HelpEntry(name: "Manage projects…",
+                          text: "Create, rename or delete project folders. A song belongs to one project at a time; you can filter the list by project from the folder menu beside Songs."),
+                HelpEntry(name: "Menu-bar player",
+                          text: "The music-note icon in the macOS menu bar shows the current song and lets you play or pause, skip ten seconds or rewind while the app window is out of the way."),
+                HelpEntry(name: "When the queue finishes",
+                          text: "The Dock icon shows a badge with the number of active songs and bounces when the last song finishes. Packaged app builds also show a notification; switch this off in Settings ▸ Appearance.")
             ]
         )
     ]

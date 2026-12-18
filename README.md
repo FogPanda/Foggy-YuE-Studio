@@ -19,6 +19,21 @@ Apple Silicon pipeline are his work; this fork adds my own workflow, decoder and
 changes on top. It is not the official YuE Studio project — for the original releases and
 documentation, see [tonywestonuk/YuE-Studio](https://github.com/tonywestonuk/YuE-Studio).
 
+### Fork additions
+
+- **Themes.** Settings ▸ Appearance offers presets, a custom accent colour, and a
+  light/dark/follow-system appearance. Themes only change the interface, never songs or decoder
+  defaults.
+- **Project folders.** Group songs in the list with lightweight project labels. Projects are
+  metadata only: songs stay in their folders, and deleting a project never deletes music.
+- **Lyrics helper.** The lyrics editor shows live counts for lines, sections, words and an
+  approximate syllable total, and can append section markers such as `[Verse]` or `[Chorus]`.
+- **Menu-bar player.** Play, pause, skip ten seconds or rewind the current song from the macOS
+  menu bar while the main window is out of the way.
+- **Queue finishing touches.** The Dock icon shows how many songs are active and bounces when the
+  queue finishes. Packaged builds can also send a notification; this can be switched off in
+  Settings ▸ Appearance.
+
 ## The app
 
 - **Queue songs and watch them move** through Planning, Tokenizing, Synthing and Rendering, with

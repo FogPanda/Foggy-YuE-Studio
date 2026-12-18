@@ -20,6 +20,14 @@ final class Backend: ObservableObject {
     @Published var notice: String?               // one-off alert for an action that could not start
     @Published var showHelp = false              // the settings guide sheet
     @Published var helpTopic = "writing"         // page the guide opens on
+    /// Called when the queue's active count changes, and once more with `finished == true` when
+    /// the last in-flight song settles. The view uses this for the Dock badge and alerts.
+    var onQueueStateChanged: ((_ active: Int, _ finished: Bool, _ title: String?) -> Void)?
+    private var queueWasActive = false
+    private var lastActiveCount = 0
+    private var lastActivePaths: Set<String> = []
+    private var cancelledPaths: Set<String> = []
+    private var suppressFinishUntilIdle = false
 
     enum TranscribeState: Equatable { case idle, transcribing, review, failed(String, code: String) }
     @Published var transcribe: TranscribeState = .idle
@@ -101,6 +109,8 @@ final class Backend: ObservableObject {
         case .started(let output, let title, let entries):
             // Placeholders for the queued songs appear at once; a song already listed (a render of a
             // draft, or a stalled song) goes back into the pipeline.
+            suppressFinishUntilIdle = false
+            for entry in entries { cancelledPaths.remove(entry.path) }
             songs.removeAll { $0.status == .failed }
             let run = URL(fileURLWithPath: output).lastPathComponent
             for entry in entries {
@@ -121,7 +131,13 @@ final class Backend: ObservableObject {
             if let priority { songs[i].priority = priority }
             let stages: [String: Song.Status] = ["queued": .queued, "planning": .planning, "tokens": .tokens, "synth": .synth,
                                                  "decode": .decode, "ready": .ready, "failed": .failed]
-            if stage == "cancelled" { songs.remove(at: i); rescan(); updateBusy(); break }   // back to whatever is on disk
+            if stage == "cancelled" {
+                let wasCancelled = cancelledPaths.contains(path)
+                songs.remove(at: i)
+                rescan()
+                updateBusy(suppressFinish: wasCancelled)
+                break
+            }
             guard let status = stages[stage] else { break }
             if status != songs[i].status { songs[i].fraction = nil; songs[i].gflops = nil }    // a new stage starts from zero
             songs[i].status = status
@@ -232,7 +248,34 @@ final class Backend: ObservableObject {
         if log.lines.count > 2000 { log.lines.removeFirst(log.lines.count - 2000) }
     }
 
-    private func updateBusy() { busy = songs.contains { $0.inFlight } }
+    private func updateBusy(suppressFinish: Bool = false) {
+        let activeSongs = songs.filter { $0.inFlight }
+        let activeCount = activeSongs.count
+        let active = activeCount > 0
+        let finished = queueWasActive && !active
+        busy = active
+        queueWasActive = active
+        if active {
+            lastActivePaths = Set(activeSongs.map(\.path))
+            if activeCount != lastActiveCount {
+                lastActiveCount = activeCount
+                onQueueStateChanged?(activeCount, false, nil)
+            }
+        } else {
+            let completedPaths = lastActivePaths
+            lastActivePaths = []
+            lastActiveCount = 0
+            if finished {
+                let wasCancelled = suppressFinish || suppressFinishUntilIdle || !completedPaths.isDisjoint(with: cancelledPaths)
+                suppressFinishUntilIdle = false
+                cancelledPaths.removeAll()
+                // A failed last song has no rendering to announce; the generic finished message is used.
+                let readyTitle = songs.last { completedPaths.contains($0.path) && $0.status == .ready }?.rowName
+                let shouldNotify = !wasCancelled
+                onQueueStateChanged?(0, shouldNotify, shouldNotify ? readyTitle : nil)
+            }
+        }
+    }
 
     /// Newest run first, songs in order within a run.
     private func sortSongs() {
@@ -287,6 +330,8 @@ final class Backend: ObservableObject {
     /// Synthesize a song from its saved tokens: a full-quality render of a draft, or a stalled song.
     func render(_ song: Song, engine: String, quality: String, engines: String, odeSteps: Int? = nil, draftSteps: Int? = nil) {
         guard let i = songs.firstIndex(where: { $0.id == song.id }), !songs[i].inFlight else { return }
+        cancelledPaths.remove(song.path)
+        suppressFinishUntilIdle = false
         songs[i].status = .queued; songs[i].detail = "queued"; songs[i].fraction = nil
         updateBusy()
         var payload: [String: Any] = ["cmd": "render", "path": song.path, "engine": engine, "quality": quality, "engines": engines]
@@ -295,7 +340,10 @@ final class Backend: ObservableObject {
         send(payload)
     }
 
-    func cancel(_ song: Song) { send(["cmd": "cancel", "path": song.path]) }
+    func cancel(_ song: Song) {
+        cancelledPaths.insert(song.path)
+        send(["cmd": "cancel", "path": song.path])
+    }
 
     /// Move a settled song's whole folder to the Trash and remove its row. Returns an error
     /// message when it could not be deleted. In-flight songs are refused: cancel them first.
@@ -319,6 +367,8 @@ final class Backend: ObservableObject {
             }
         }
         songs.remove(at: i)
+        SongFavorites.remove(song.path)
+        ProjectStore.removeSong(song.path)
         let runDir = dir.deletingLastPathComponent()
         if let rest = try? fm.contentsOfDirectory(atPath: runDir.path), rest.isEmpty {
             try? fm.removeItem(at: runDir)
@@ -371,7 +421,10 @@ final class Backend: ObservableObject {
         send(["cmd": "transcribe", "id": transcribeID, "audio": audio.path, "task": task, "offline": Paths.packaged])
     }
     func cancelTranscription() { send(["cmd": "transcribe_cancel", "id": transcribeID]) }
-    func stop() { send(["cmd": "stop"]); append("Stop sent") }
+    func stop() {
+        if songs.contains(where: \.inFlight) { suppressFinishUntilIdle = true }
+        send(["cmd": "stop"]); append("Stop sent")
+    }
     func restart() {
         append("Restarting worker…")
         process?.terminationHandler = nil

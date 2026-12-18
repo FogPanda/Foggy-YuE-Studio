@@ -249,6 +249,25 @@ private struct SongFormView: View {
                                 .padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
                         }
                     }
+                HStack(spacing: 8) {
+                    Text(LyricsHelper.stats(settings.lyrics).summary)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .help("A quick count of lines, sections, words and estimated syllables. Section markers such as [Verse] and [Chorus] are not counted as lines.")
+                    Spacer(minLength: 4)
+                    Menu("Insert section") {
+                        ForEach(LyricsHelper.commonSections, id: \.self) { section in
+                            Button("[\(section)]") {
+                                settings.lyrics = LyricsHelper.inserting(section: section, into: settings.lyrics)
+                                lyricsVersion += 1
+                            }
+                            .help("Append a [\(section)] marker to the end of the lyrics.")
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .disabled(writingLyrics)
+                    .help("Append a section marker such as [Chorus] to the lyrics.")
+                }
             }
             ModelSettingsSection(backend: backend, title: "Model & decoder", showsSettingsLink: true)
             RunSection(
@@ -461,9 +480,8 @@ V:Vocal clef=treble
 
 private struct RightPaneView: View {
     @ObservedObject var backend: Backend
-    // Owned here rather than in ContentView: the playback clock ticks twice a second,
-    // and owning it higher up rebuilt the whole workstation form on every tick.
-    @StateObject private var players = Players()
+    // Owned at app level so playback controls also work from the menu-bar player.
+    @EnvironmentObject private var players: Players
     @Binding var logPanelHeight: Double
     @Binding var logDragStart: Double?
     @Binding var showScore: Song?
@@ -502,6 +520,10 @@ private struct ResultsPanel: View {
     @State private var query = ""
     @State private var favoritesOnly = false
     @State private var favorites = Set<String>()
+    @State private var projects: [String] = []
+    @State private var songProjects: [String: String] = [:]
+    @State private var selectedProject: String?
+    @State private var managingProjects = false
 
     private static let stages: [(Song.Status, String)] = [(.queued, "Queued"), (.planning, "Planning · GPU"), (.tokens, "Tokenizing · GPU"), (.synth, "Synthing"), (.decode, "Rendering · GPU")]
 
@@ -512,9 +534,13 @@ private struct ResultsPanel: View {
             || song.runHeader.localizedCaseInsensitiveContains(trimmedQuery)
             || String(song.seed).contains(trimmedQuery)
     }
+    private func matchesProject(_ song: Song) -> Bool {
+        guard let selectedProject else { return true }
+        return songProjects[song.path] == selectedProject
+    }
     private func matches(_ song: Song) -> Bool {
         if favoritesOnly && !favorites.contains(song.path) { return false }
-        return matchesText(song)
+        return matchesProject(song) && matchesText(song)
     }
 
     private var runs: [String] {
@@ -529,12 +555,16 @@ private struct ResultsPanel: View {
     var body: some View {
         List {
             ForEach(Self.stages, id: \.1) { status, title in
-                let inStage = backend.songs.filter { $0.status == status && $0.inFlight && matchesText($0) }
+                let inStage = backend.songs.filter { $0.status == status && $0.inFlight && matchesProject($0) && matchesText($0) }
                 if !inStage.isEmpty {
                     Section(status == .synth ? "Synthing · " + (inStage.first { !$0.engineLabel.isEmpty }?.engineLabel ?? "Neural Engine / GPU") : title) {
                         ForEach(inStage) { song in
                             SongRow(song: song, backend: backend, players: players, quality: quality, engines: engines, odeSteps: odeSteps, showScore: $showScore, onReuse: onReuse, onRerender: onRerender,
-                                   isFavorite: favorites.contains(song.path), onToggleFavorite: toggleFavorite)
+                                   isFavorite: favorites.contains(song.path), onToggleFavorite: toggleFavorite,
+                                   projects: projects, project: songProjects[song.path],
+                                   onAssignProject: { assign(song, to: $0) },
+                                   onManageProjects: { managingProjects = true },
+                                   onProjectsChanged: reloadProjects)
                         }
                     }
                 }
@@ -543,12 +573,16 @@ private struct ResultsPanel: View {
                 Section(backend.songs.first { $0.run == run }?.runHeader ?? run) {
                     ForEach(backend.songs.filter { $0.run == run && !$0.inFlight && matches($0) }) { song in
                         SongRow(song: song, backend: backend, players: players, quality: quality, engines: engines, odeSteps: odeSteps, showScore: $showScore, onReuse: onReuse, onRerender: onRerender,
-                               isFavorite: favorites.contains(song.path), onToggleFavorite: toggleFavorite)
+                               isFavorite: favorites.contains(song.path), onToggleFavorite: toggleFavorite,
+                               projects: projects, project: songProjects[song.path],
+                               onAssignProject: { assign(song, to: $0) },
+                               onManageProjects: { managingProjects = true },
+                               onProjectsChanged: reloadProjects)
                     }
                 }
             }
         }
-        .onAppear { favorites = SongFavorites.paths() }
+        .onAppear { reloadProjects() }
         .overlay {
             if backend.songs.isEmpty {
                 ContentUnavailableView {
@@ -557,6 +591,15 @@ private struct ResultsPanel: View {
                     Text("Write a style and some lyrics in the left pane, then press Generate. Finished songs appear here.")
                 } actions: {
                     Button("Open songs folder") { NSWorkspace.shared.open(Paths.output) }
+                }
+            } else if let selectedProject, runs.isEmpty && !backend.songs.contains(where: { $0.inFlight && matchesProject($0) && matchesText($0) }) {
+                ContentUnavailableView {
+                    Label("No songs in “\(selectedProject)”", systemImage: "folder")
+                } description: {
+                    Text("Put songs in this project from their ⋯ menu, or create another project folder.")
+                } actions: {
+                    Button("Show All Songs") { self.selectedProject = nil }
+                    Button("Manage Projects…") { managingProjects = true }
                 }
             } else if runs.isEmpty && !backend.songs.contains(where: { $0.inFlight && matchesText($0) }) {
                 if favoritesOnly && trimmedQuery.isEmpty {
@@ -574,10 +617,33 @@ private struct ResultsPanel: View {
             HStack(spacing: 8) {
                 Text("Songs").font(.callout).bold()
                 if !backend.songs.isEmpty {
+                    Menu {
+                        Button("All Songs") { selectedProject = nil }
+                        if !projects.isEmpty {
+                            Divider()
+                            ForEach(projects, id: \.self) { name in
+                                let count = backend.songs.filter { songProjects[$0.path] == name }.count
+                                Button {
+                                    selectedProject = name
+                                } label: {
+                                    Label("\(name) (\(count))", systemImage: selectedProject == name ? "checkmark" : "folder")
+                                }
+                            }
+                        }
+                        Divider()
+                        Button("Manage Projects…") { managingProjects = true }
+                    } label: {
+                        Label(selectedProject ?? "All Songs", systemImage: selectedProject == nil ? "music.note.list" : "folder")
+                            .labelStyle(.titleAndIcon)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .controlSize(.small)
+                    .help("Filter the song list by project folder, or manage project folders.")
                     TextField("Search songs", text: $query)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.small)
-                        .frame(width: 170)
+                        .frame(width: 150)
                         .help("Filter by title, run or seed")
                     Button { favoritesOnly.toggle() } label: {
                         Label("Favorites", systemImage: favoritesOnly ? "star.fill" : "star")
@@ -601,10 +667,30 @@ private struct ResultsPanel: View {
                 HStack { Spacer(); Button("Close") { showScore = nil }.keyboardShortcut(.cancelAction) }
             }.padding().frame(width: 640, height: 480)
         }
+        .sheet(isPresented: $managingProjects) {
+            ProjectsManagerSheet(onChange: reloadProjects)
+        }
     }
 
     private func toggleFavorite(_ path: String) {
         if SongFavorites.toggle(path) { favorites.insert(path) } else { favorites.remove(path) }
+    }
+
+    private func reloadProjects() {
+        favorites = SongFavorites.paths()
+        let names = ProjectStore.names()
+        projects = names
+        songProjects = ProjectStore.assignments()
+        if let selectedProject, !names.contains(selectedProject) { self.selectedProject = nil }
+    }
+
+    private func assign(_ song: Song, to project: String?) {
+        do {
+            try ProjectStore.assign(song.path, to: project)
+            reloadProjects()
+        } catch {
+            backend.append("Could not move \(song.rowName) to a project: \(error.localizedDescription)")
+        }
     }
 }
 
@@ -620,6 +706,11 @@ private struct SongRow: View {
     let onRerender: (Song) -> Void
     let isFavorite: Bool
     let onToggleFavorite: (String) -> Void
+    let projects: [String]
+    let project: String?
+    let onAssignProject: (String?) -> Void
+    let onManageProjects: () -> Void
+    let onProjectsChanged: () -> Void
 
     private enum DeleteAlert: Identifiable {
         case confirm
@@ -672,6 +763,10 @@ private struct SongRow: View {
                     if isFavorite {
                         Image(systemName: "star.fill").font(.caption).foregroundStyle(.yellow)
                             .help("Favorite song")
+                    }
+                    if let project {
+                        Tag(project, color: .accentColor)
+                            .help("In project “\(project)”")
                     }
                     if song.status == .ready {
                         if song.quality == "draft" {
@@ -741,6 +836,27 @@ private struct SongRow: View {
                 Divider()
                 Button(isFavorite ? "Remove from favorites" : "Add to favorites") { onToggleFavorite(song.path) }
                     .help(isFavorite ? "Remove this song from your favorites." : "Mark this song as a favorite so you can filter the list to favorites.")
+                Menu("Move to project") {
+                    Button {
+                        onAssignProject(nil)
+                    } label: {
+                        Label("No project", systemImage: project == nil ? "checkmark" : "tray")
+                    }
+                    if !projects.isEmpty {
+                        Divider()
+                        ForEach(projects, id: \.self) { name in
+                            Button {
+                                onAssignProject(name)
+                            } label: {
+                                Label(name, systemImage: project == name ? "checkmark" : "folder")
+                            }
+                        }
+                    }
+                    Divider()
+                    Button("Manage projects…") { onManageProjects() }
+                }
+                .disabled(song.inFlight)
+                .help("Group this song in a project folder. Projects are labels and never move or delete audio files.")
                 Divider()
                 Button("Compare decoders…") { backend.startBakeoff(song) }
                     .disabled(!song.hasLatent || song.status != .ready || !backend.connected)
@@ -807,6 +923,8 @@ private struct SongRow: View {
         players.forget(song)
         if let error = backend.delete(song) {
             DispatchQueue.main.async { deleteAlert = .failed(error) }
+        } else {
+            onProjectsChanged()
         }
     }
 

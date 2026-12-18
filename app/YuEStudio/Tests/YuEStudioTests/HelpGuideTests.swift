@@ -29,7 +29,10 @@ final class HelpGuideTests: XCTestCase {
             "Models folder", "Songs folder", "Compare decoders…", "Re-render with another model…",
             "Delete song…", "Prompt library", "Save prompt…", "Browse library…", "Random prompt",
             "Add to favorites / Remove from favorites", "Favorites filter",
-            "Export audio (FLAC)…", "Export audio (WAV)…", "Export score (ABC)…"
+            "Export audio (FLAC)…", "Export audio (WAV)…", "Export score (ABC)…",
+            "Lyrics helper", "Insert section", "Appearance themes", "Accent colour",
+            "Appearance", "Project folders", "Move to project", "Manage projects…",
+            "Menu-bar player", "When the queue finishes"
         ]
         for name in required {
             XCTAssertTrue(names.contains(name), "Missing guide entry for \(name)")

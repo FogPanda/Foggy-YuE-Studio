@@ -14,6 +14,82 @@ final class BackendEventTests: XCTestCase {
         XCTAssertEqual(backend.runtime?.vaeTileFrames, 512)
     }
 
+    func testQueueCompletionCallbackFiresWhenLastSongFinishes() {
+        let backend = Backend()
+        var events: [(Int, Bool, String?)] = []
+        backend.onQueueStateChanged = { events.append(($0, $1, $2)) }
+
+        backend.apply(.started(output: "/tmp/yue-run", title: "Neon",
+                               songs: [WorkerEvent.QueuedSong(path: songPath, index: 1, seed: 1, priority: 1)]))
+        XCTAssertEqual(events.last?.0, 1)
+        XCTAssertEqual(events.last?.1, false)
+
+        backend.apply(.song(path: songPath, index: 1, score: "", seconds: 10, seed: 1,
+                            truncated: false, quality: "full", engine: "mlx", title: "Neon"))
+        XCTAssertEqual(events.last?.0, 0)
+        XCTAssertEqual(events.last?.1, true)
+        XCTAssertEqual(events.last?.2, "Neon · song 1")
+    }
+
+    func testCancellingLastSongDoesNotRaiseFinishedAlert() {
+        let backend = Backend()
+        var finished = false
+        backend.onQueueStateChanged = { _, done, _ in if done { finished = true } }
+        backend.apply(.started(output: "/tmp/yue-run", title: "",
+                               songs: [WorkerEvent.QueuedSong(path: songPath, index: 1, seed: 1, priority: 1)]))
+        backend.cancel(backend.songs[0])
+        backend.apply(.stage(path: songPath, stage: "cancelled", detail: "", engine: nil, priority: nil))
+        XCTAssertFalse(finished)
+    }
+
+    func testFailedLastSongFinishesWithGenericMessage() {
+        let backend = Backend()
+        var events: [(Int, Bool, String?)] = []
+        backend.onQueueStateChanged = { events.append(($0, $1, $2)) }
+
+        backend.apply(.started(output: "/tmp/yue-run", title: "Neon",
+                               songs: [WorkerEvent.QueuedSong(path: songPath, index: 1, seed: 1, priority: 1)]))
+        backend.apply(.stage(path: songPath, stage: "failed", detail: "out of memory", engine: nil, priority: nil))
+        XCTAssertEqual(events.last?.0, 0)
+        XCTAssertEqual(events.last?.1, true)
+        XCTAssertNil(events.last?.2)
+    }
+
+    func testCancellingOneOfTwoSongsStillAnnouncesTheOther() {
+        let backend = Backend()
+        let secondPath = "/tmp/yue-run/song2/audio.flac"
+        var events: [(Int, Bool, String?)] = []
+        backend.onQueueStateChanged = { events.append(($0, $1, $2)) }
+
+        backend.apply(.started(output: "/tmp/yue-run", title: "Neon", songs: [
+            WorkerEvent.QueuedSong(path: songPath, index: 1, seed: 1, priority: 1),
+            WorkerEvent.QueuedSong(path: secondPath, index: 2, seed: 2, priority: 2),
+        ]))
+        backend.cancel(backend.songs[0])
+        backend.apply(.stage(path: songPath, stage: "cancelled", detail: "", engine: nil, priority: nil))
+        XCTAssertEqual(events.last?.0, 1)
+        XCTAssertEqual(events.last?.1, false)
+
+        backend.apply(.song(path: secondPath, index: 2, score: "", seconds: 10, seed: 2,
+                            truncated: false, quality: "full", engine: "mlx", title: "Neon"))
+        XCTAssertEqual(events.last?.0, 0)
+        XCTAssertEqual(events.last?.1, true)
+        XCTAssertEqual(events.last?.2, "Neon · song 2")
+    }
+
+    func testStopWhileIdleDoesNotSuppressNextRun() {
+        let backend = Backend()
+        var finished = false
+        backend.onQueueStateChanged = { _, done, _ in if done { finished = true } }
+
+        backend.stop()
+        backend.apply(.started(output: "/tmp/yue-run", title: "",
+                               songs: [WorkerEvent.QueuedSong(path: songPath, index: 1, seed: 1, priority: 1)]))
+        backend.apply(.song(path: songPath, index: 1, score: "", seconds: 10, seed: 1,
+                            truncated: false, quality: "full", engine: "mlx", title: ""))
+        XCTAssertTrue(finished)
+    }
+
     func testStartedStageProgressAndSongShapeOneRow() {
         let backend = Backend()
         backend.apply(.started(output: "/tmp/yue-run", title: "Neon",

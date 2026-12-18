@@ -10,12 +10,21 @@ struct MenuBarPlayer: View {
     var body: some View {
         if let song = players.current {
             Text(song.rowName)
+            if let setlist = players.setlistName {
+                Text("Setlist: \(setlist)")
+            }
             Text(players.playing == song.id ? "Playing" : "Paused")
             Divider()
             Button(players.playing != nil ? "Pause" : "Play") { players.toggle(song) }
             Button("Back 10 Seconds") { players.skip(-10) }
             Button("Forward 10 Seconds") { players.skip(10) }
             Button("Back to Start") { players.rewind() }
+            if players.hasPrevious {
+                Button("Previous in Setlist") { players.previous() }
+            }
+            if let next = players.upNext {
+                Button("Next in Setlist: \(next.rowName)") { players.next() }
+            }
             Divider()
         } else {
             Text("Nothing playing")

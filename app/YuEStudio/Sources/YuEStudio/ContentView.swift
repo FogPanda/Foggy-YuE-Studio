@@ -524,6 +524,9 @@ private struct ResultsPanel: View {
     @State private var songProjects: [String: String] = [:]
     @State private var selectedProject: String?
     @State private var managingProjects = false
+    @State private var setlists: [String] = []
+    @State private var setlistPaths: [String: [String]] = [:]
+    @State private var managingSetlists = false
 
     private static let stages: [(Song.Status, String)] = [(.queued, "Queued"), (.planning, "Planning · GPU"), (.tokens, "Tokenizing · GPU"), (.synth, "Synthing"), (.decode, "Rendering · GPU")]
 
@@ -541,6 +544,14 @@ private struct ResultsPanel: View {
     private func matches(_ song: Song) -> Bool {
         if favoritesOnly && !favorites.contains(song.path) { return false }
         return matchesProject(song) && matchesText(song)
+    }
+    private func setlistsContaining(_ path: String) -> Set<String> {
+        Set(setlists.filter { setlistPaths[$0]?.contains(path) == true })
+    }
+    private func playableSongs(in name: String) -> [Song] {
+        (setlistPaths[name] ?? []).compactMap { path in
+            backend.songs.first { $0.path == path && $0.status == .ready }
+        }
     }
 
     private var runs: [String] {
@@ -564,7 +575,10 @@ private struct ResultsPanel: View {
                                    projects: projects, project: songProjects[song.path],
                                    onAssignProject: { assign(song, to: $0) },
                                    onManageProjects: { managingProjects = true },
-                                   onProjectsChanged: reloadProjects)
+                                   onProjectsChanged: reloadLibraryMetadata,
+                                   setlists: setlists, songSetlists: setlistsContaining(song.path),
+                                   onToggleSetlist: { toggleSetlist($0, for: song) },
+                                   onManageSetlists: { managingSetlists = true })
                         }
                     }
                 }
@@ -577,12 +591,15 @@ private struct ResultsPanel: View {
                                projects: projects, project: songProjects[song.path],
                                onAssignProject: { assign(song, to: $0) },
                                onManageProjects: { managingProjects = true },
-                               onProjectsChanged: reloadProjects)
+                               onProjectsChanged: reloadLibraryMetadata,
+                               setlists: setlists, songSetlists: setlistsContaining(song.path),
+                               onToggleSetlist: { toggleSetlist($0, for: song) },
+                               onManageSetlists: { managingSetlists = true })
                     }
                 }
             }
         }
-        .onAppear { reloadProjects() }
+        .onAppear { reloadLibraryMetadata() }
         .overlay {
             if backend.songs.isEmpty {
                 ContentUnavailableView {
@@ -654,6 +671,31 @@ private struct ResultsPanel: View {
                     .foregroundStyle(favoritesOnly ? Color.yellow : Color.secondary)
                     .help(favoritesOnly ? "Showing only favorite songs. Click to show all songs." : "Show only favorite songs.")
                     .accessibilityLabel("Favorites filter")
+                    Menu {
+                        if setlists.isEmpty {
+                            Button("No setlists yet") {}.disabled(true)
+                        } else {
+                            ForEach(setlists, id: \.self) { name in
+                                let songs = playableSongs(in: name)
+                                Button("Play “\(name)” (\(songs.count))") {
+                                    players.playSetlist(named: name, songs: songs)
+                                }
+                                .disabled(songs.isEmpty)
+                                .help("Play the finished songs in this setlist in order.")
+                            }
+                            Divider()
+                        }
+                        Button("Manage Setlists…") { managingSetlists = true }
+                            .help("Create, rename or delete setlists, reorder them and choose what plays.")
+                    } label: {
+                        Label("Setlists", systemImage: "list.number")
+                            .labelStyle(.iconOnly)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .controlSize(.small)
+                    .help("Play a setlist or manage setlists.")
+                    .accessibilityLabel("Setlists")
                 }
                 Spacer()
                 Button("Open songs folder") { NSWorkspace.shared.open(Paths.output) }.font(.callout)
@@ -670,10 +712,18 @@ private struct ResultsPanel: View {
         .sheet(isPresented: $managingProjects) {
             ProjectsManagerSheet(onChange: reloadProjects)
         }
+        .sheet(isPresented: $managingSetlists, onDismiss: reloadSetlists) {
+            SetlistsManagerSheet(backend: backend, players: players, onChange: reloadSetlists)
+        }
     }
 
     private func toggleFavorite(_ path: String) {
         if SongFavorites.toggle(path) { favorites.insert(path) } else { favorites.remove(path) }
+    }
+
+    private func reloadLibraryMetadata() {
+        reloadProjects()
+        reloadSetlists()
     }
 
     private func reloadProjects() {
@@ -684,12 +734,33 @@ private struct ResultsPanel: View {
         if let selectedProject, !names.contains(selectedProject) { self.selectedProject = nil }
     }
 
+    private func reloadSetlists() {
+        let names = SetlistStore.names()
+        setlists = names
+        var map: [String: [String]] = [:]
+        for name in names { map[name] = SetlistStore.paths(in: name) }
+        setlistPaths = map
+    }
+
     private func assign(_ song: Song, to project: String?) {
         do {
             try ProjectStore.assign(song.path, to: project)
             reloadProjects()
         } catch {
             backend.append("Could not move \(song.rowName) to a project: \(error.localizedDescription)")
+        }
+    }
+
+    private func toggleSetlist(_ name: String, for song: Song) {
+        do {
+            if setlistPaths[name]?.contains(song.path) == true {
+                try SetlistStore.remove(song.path, from: name)
+            } else {
+                try SetlistStore.add(song.path, to: name)
+            }
+            reloadSetlists()
+        } catch {
+            backend.append("Could not update the setlist: \(error.localizedDescription)")
         }
     }
 }
@@ -711,6 +782,10 @@ private struct SongRow: View {
     let onAssignProject: (String?) -> Void
     let onManageProjects: () -> Void
     let onProjectsChanged: () -> Void
+    let setlists: [String]
+    let songSetlists: Set<String>
+    let onToggleSetlist: (String) -> Void
+    let onManageSetlists: () -> Void
 
     private enum DeleteAlert: Identifiable {
         case confirm
@@ -836,6 +911,24 @@ private struct SongRow: View {
                 Divider()
                 Button(isFavorite ? "Remove from favorites" : "Add to favorites") { onToggleFavorite(song.path) }
                     .help(isFavorite ? "Remove this song from your favorites." : "Mark this song as a favorite so you can filter the list to favorites.")
+                Menu("Setlists") {
+                    if setlists.isEmpty {
+                        Button("No setlists yet") {}.disabled(true)
+                    } else {
+                        ForEach(setlists, id: \.self) { name in
+                            Button {
+                                onToggleSetlist(name)
+                            } label: {
+                                Label(name, systemImage: songSetlists.contains(name) ? "checkmark" : "list.number")
+                            }
+                            .help(songSetlists.contains(name) ? "Remove this song from the setlist." : "Add this song to the setlist.")
+                        }
+                        Divider()
+                    }
+                    Button("Manage setlists…") { onManageSetlists() }
+                }
+                .disabled(song.status != .ready)
+                .help("Add this finished song to a listening setlist, or manage setlists.")
                 Menu("Move to project") {
                     Button {
                         onAssignProject(nil)
@@ -874,6 +967,15 @@ private struct SongRow: View {
                 Button("Export score (ABC)…") { exportScore(song) }
                     .disabled(song.score.isEmpty)
                     .help("Save this song's ABC score to a file.")
+                Button("Copy lyrics") { copyLyrics(song) }
+                    .disabled(!song.hasRequest)
+                    .help("Copy this song's saved lyrics to the clipboard.")
+                Button("Export lyrics (TXT)…") { exportLyrics(song) }
+                    .disabled(!song.hasRequest)
+                    .help("Save this song's saved lyrics as a plain text file.")
+                Button("Export song package…") { exportPackage(song) }
+                    .disabled(song.status != .ready)
+                    .help("Save a folder with the audio, saved lyrics when present, ABC score when present, and a small details file.")
                 Divider()
                 Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: song.path)]) }
                     .disabled(song.status != .ready)
@@ -893,7 +995,7 @@ private struct SongRow: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("More actions: reuse settings, save prompt, score, favorites, compare decoders, re-render, export, reveal, copy path, delete")
+            .help("More actions: reuse settings, save prompt, score, favorites, setlists, projects, compare decoders, re-render, export, reveal, copy path, delete")
             .accessibilityLabel("More actions for \(song.rowName)")
         }
         .padding(.vertical, 6)
@@ -951,6 +1053,51 @@ private struct SongRow: View {
             try SongExport.write(song.score, to: url)
         } catch {
             deleteAlert = .exportFailed("Could not export the score: \(error.localizedDescription)")
+        }
+    }
+
+    private func copyLyrics(_ song: Song) {
+        let text = SongExport.lyrics(for: song)
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            deleteAlert = .exportFailed("This song has no saved lyrics to copy.")
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func exportLyrics(_ song: Song) {
+        let text = SongExport.lyrics(for: song)
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            deleteAlert = .exportFailed("This song has no saved lyrics to export.")
+            return
+        }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.plainText]
+        panel.nameFieldStringValue = SongExport.fileName(song, suffix: "", extension: "txt")
+        panel.message = "Export lyrics as plain text"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try SongExport.write(text, to: url)
+        } catch {
+            deleteAlert = .exportFailed("Could not export the lyrics: \(error.localizedDescription)")
+        }
+    }
+
+    private func exportPackage(_ song: Song) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Export"
+        panel.message = "Choose a folder for the song package"
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        do {
+            let made = try SongExport.exportPackage(song, to: folder)
+            backend.append("Exported \(song.rowName) to \(made.path)")
+        } catch {
+            deleteAlert = .exportFailed("Could not export the song package: \(error.localizedDescription)")
         }
     }
 }

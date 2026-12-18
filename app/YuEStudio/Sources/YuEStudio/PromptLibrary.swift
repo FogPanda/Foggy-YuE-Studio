@@ -181,15 +181,20 @@ enum SongExport {
         try text.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    /// A filename-safe version of a song's title for Save panels.
-    static func fileName(_ song: Song, suffix: String, extension ext: String) -> String {
+    /// A filename-safe version of a song's title, without an extension.
+    static func baseName(_ song: Song) -> String {
         let base = song.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? song.rowName : song.title
         let safe = base
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return "\(safe.isEmpty ? "song" : safe)\(suffix).\(ext)"
+        return (safe.isEmpty || safe == "." || safe == "..") ? "song" : safe
+    }
+
+    /// A filename-safe version of a song's title for Save panels.
+    static func fileName(_ song: Song, suffix: String, extension ext: String) -> String {
+        "\(baseName(song))\(suffix).\(ext)"
     }
 }
 

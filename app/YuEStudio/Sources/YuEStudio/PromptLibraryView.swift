@@ -4,10 +4,21 @@ import SwiftUI
 struct PromptLibrarySheet: View {
     @Environment(\.dismiss) private var dismiss
     let onUse: (SavedPrompt) -> Void
+    let current: PromptDraft?
+    let onRemix: ((PromptDraft) -> Void)?
 
     @State private var prompts: [SavedPrompt] = []
     @State private var query = ""
     @State private var pendingDelete: SavedPrompt?
+    @State private var showingRemix = false
+
+    init(onUse: @escaping (SavedPrompt) -> Void,
+         current: PromptDraft? = nil,
+         onRemix: ((PromptDraft) -> Void)? = nil) {
+        self.onUse = onUse
+        self.current = current
+        self.onRemix = onRemix
+    }
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -27,6 +38,11 @@ struct PromptLibrarySheet: View {
             HStack {
                 Text("Prompt library").font(.title3).bold()
                 Spacer()
+                if current != nil, onRemix != nil {
+                    Button("Remix…") { showingRemix = true }
+                        .disabled(prompts.isEmpty)
+                        .help("Mix the description from one prompt with the lyrics from another, including the current form.")
+                }
                 Button("Random") { useRandom() }
                     .disabled(filtered.isEmpty)
                     .help("Fill the form with a random saved prompt.")
@@ -89,6 +105,14 @@ struct PromptLibrarySheet: View {
         .padding(20)
         .frame(width: 660, height: 500)
         .onAppear { reload() }
+        .sheet(isPresented: $showingRemix) {
+            if let current, let onRemix {
+                PromptRemixSheet(sources: PromptSource.list(current: current, saved: PromptStore.all())) { draft in
+                    showingRemix = false
+                    onRemix(draft)
+                }
+            }
+        }
         .alert("Delete “\(pendingDelete?.name ?? "prompt")”?", isPresented: Binding(
             get: { pendingDelete != nil },
             set: { if !$0 { pendingDelete = nil } }
@@ -199,6 +223,7 @@ struct PromptLibrarySection: View {
     @Binding var lyricsVersion: Int
 
     @State private var showingLibrary = false
+    @State private var showingRemix = false
     @State private var draft: PromptDraft?
     @State private var status = ""
     @State private var savedCount = 0
@@ -213,6 +238,9 @@ struct PromptLibrarySection: View {
                 Button("Random prompt") { applyRandom() }
                     .disabled(savedCount == 0)
                     .help("Load a random saved prompt into the writing form.")
+                Button("Remix…") { showingRemix = true }
+                    .disabled(savedCount == 0)
+                    .help("Mix the description from one saved prompt with the lyrics from another, or with the current form.")
             }
             if !status.isEmpty {
                 Text(status).font(.caption).foregroundStyle(.secondary)
@@ -224,7 +252,17 @@ struct PromptLibrarySection: View {
         }
         .onAppear { savedCount = PromptStore.all().count }
         .sheet(isPresented: $showingLibrary, onDismiss: { savedCount = PromptStore.all().count }) {
-            PromptLibrarySheet { prompt in apply(prompt) }
+            PromptLibrarySheet(onUse: { prompt in apply(prompt) },
+                               current: currentDraft(),
+                               onRemix: { draft in
+                                   showingLibrary = false
+                                   applyDraft(draft)
+                               })
+        }
+        .sheet(isPresented: $showingRemix) {
+            PromptRemixSheet(sources: PromptSource.list(current: currentDraft(), saved: PromptStore.all())) { draft in
+                applyDraft(draft)
+            }
         }
         .sheet(item: $draft) { draft in
             SavePromptSheet(draft: draft) { message in
@@ -246,6 +284,15 @@ struct PromptLibrarySection: View {
         settings.instrumental = prompt.instrumental
         lyricsVersion += 1
         status = "Loaded prompt ‘\(prompt.name)’"
+    }
+
+    private func applyDraft(_ draft: PromptDraft) {
+        settings.style = draft.style
+        settings.lyrics = draft.lyrics
+        settings.cot = draft.cot
+        settings.instrumental = draft.instrumental
+        lyricsVersion += 1
+        status = "Loaded remix ‘\(draft.name)’"
     }
 
     private func applyRandom() {

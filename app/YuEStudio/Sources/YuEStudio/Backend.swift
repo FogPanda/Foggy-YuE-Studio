@@ -369,6 +369,7 @@ final class Backend: ObservableObject {
         songs.remove(at: i)
         SongFavorites.remove(song.path)
         ProjectStore.removeSong(song.path)
+        SetlistStore.removeSong(song.path)
         let runDir = dir.deletingLastPathComponent()
         if let rest = try? fm.contentsOfDirectory(atPath: runDir.path), rest.isEmpty {
             try? fm.removeItem(at: runDir)

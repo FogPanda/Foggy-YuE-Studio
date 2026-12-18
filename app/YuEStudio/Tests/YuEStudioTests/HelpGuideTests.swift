@@ -30,6 +30,8 @@ final class HelpGuideTests: XCTestCase {
             "Delete song…", "Prompt library", "Save prompt…", "Browse library…", "Random prompt",
             "Add to favorites / Remove from favorites", "Favorites filter",
             "Export audio (FLAC)…", "Export audio (WAV)…", "Export score (ABC)…",
+            "Remix prompts…", "Setlists", "Manage setlists…", "Copy lyrics",
+            "Export lyrics (TXT)…", "Export song package…",
             "Lyrics helper", "Insert section", "Appearance themes", "Accent colour",
             "Appearance", "Project folders", "Move to project", "Manage projects…",
             "Menu-bar player", "When the queue finishes"

@@ -33,6 +33,16 @@ documentation, see [tonywestonuk/YuE-Studio](https://github.com/tonywestonuk/YuE
 - **Queue finishing touches.** The Dock icon shows how many songs are active and bounces when the
   queue finishes. Packaged builds can also send a notification; this can be switched off in
   Settings ▸ Appearance.
+- **Prompt remixing.** Mix the description from one saved prompt with the lyrics from another
+  (or from the current form), choose planning and instrumental options, and apply the result to
+  the writing form.
+- **Setlists.** Group finished songs into named, ordered listening lists. Play a setlist from the
+  songs toolbar; playback continues to the next song automatically, with previous/next controls
+  in the transport bar and menu-bar player. Setlists are labels stored locally and never move or
+  delete audio files.
+- **Export helpers.** Copy a song's saved lyrics, export them as a plain text file, or export a
+  song package folder containing the audio, saved lyrics, ABC score and a small details file.
+  Existing folders are never overwritten.
 
 ## The app
 

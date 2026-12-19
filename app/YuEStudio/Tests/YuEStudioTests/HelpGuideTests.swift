@@ -32,6 +32,8 @@ final class HelpGuideTests: XCTestCase {
             "Export audio (FLAC)…", "Export audio (WAV)…", "Export score (ABC)…",
             "Remix prompts…", "Setlists", "Manage setlists…", "Copy lyrics",
             "Export lyrics (TXT)…", "Export song package…",
+            "Neural Engine", "Queue stacking", "Render size and memory",
+            "Heat and power", "Audio artifacts",
             "Lyrics helper", "Insert section", "Appearance themes", "Accent colour",
             "Appearance", "Project folders", "Move to project", "Manage projects…",
             "Menu-bar player", "When the queue finishes"
@@ -58,6 +60,21 @@ final class HelpGuideTests: XCTestCase {
         let names = Set(topic!.entries.map(\.name))
         XCTAssertTrue(names.contains("Draft vs Full"))
         XCTAssertTrue(names.contains("3B vs 4.6B"))
+        XCTAssertTrue(names.contains("Queue stacking"))
+        XCTAssertTrue(names.contains("Render size and memory"))
+        XCTAssertTrue(names.contains("Heat and power"))
+        XCTAssertTrue(names.contains("Audio artifacts"))
         XCTAssertTrue(names.contains("Where to look"))
+    }
+
+    func testNeuralEngineEntryExplainsTheHandoffAndTheGPUComparison() {
+        let topic = HelpGuide.topic(id: "run")
+        XCTAssertNotNil(topic)
+        let entry = topic?.entries.first { $0.name == "Neural Engine" }
+        XCTAssertNotNil(entry)
+        let text = entry?.text ?? ""
+        XCTAssertTrue(text.contains("synthesis"))
+        XCTAssertTrue(text.contains("hand"))
+        XCTAssertTrue(text.contains("Full (GPU)"))
     }
 }

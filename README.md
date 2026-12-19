@@ -40,6 +40,11 @@ documentation, see [tonywestonuk/YuE-Studio](https://github.com/tonywestonuk/YuE
   songs toolbar; playback continues to the next song automatically, with previous/next controls
   in the transport bar and menu-bar player. Setlists are labels stored locally and never move or
   delete audio files.
+- **Song trimming.** From a finished song's ⋯ menu, choose Trim song… to set a start and end
+  point with a waveform preview and audition the range. Trimming is non-destructive: a small
+  `trim.json` sits beside the audio, playback and setlist playback stay within the selected
+  range, and FLAC/WAV exports and song packages contain only the trimmed audio. Reset to full song
+  restores the entire track.
 - **Export helpers.** Copy a song's saved lyrics, export them as a plain text file, or export a
   song package folder containing the audio, saved lyrics, ABC score and a small details file.
   Existing folders are never overwritten.
@@ -58,6 +63,8 @@ documentation, see [tonywestonuk/YuE-Studio](https://github.com/tonywestonuk/YuE
   its blue hoodie and follows light/dark appearance, and holds still when Reduce Motion is on.
   Right-click Foggy and choose Hide Foggy, or switch off Show Foggy the panda in Settings ▸
   Appearance, to hide him everywhere. The **Midnight** Foggy illustration is the app icon.
+
+See [`FORK_TODO.md`](FORK_TODO.md) for proposed features beyond the ones implemented here.
 
 ### Foggy artwork and icon previews
 

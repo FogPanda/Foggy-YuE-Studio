@@ -13,6 +13,8 @@ struct TransportBar: View {
     var body: some View {
         let song = players.current
         let loaded = song != nil
+        let rawStart = players.rangeEnd > players.rangeStart ? players.rangeStart : 0
+        let rawEnd = max(players.rangeEnd > players.rangeStart ? players.rangeEnd : players.duration, rawStart + 0.1)
             HStack(spacing: 14) {
                 if players.setlistName != nil {
                     Button(action: { players.previous() }) {
@@ -21,8 +23,10 @@ struct TransportBar: View {
                     .disabled(!players.hasPrevious)
                     .help(players.hasPrevious ? "Previous song in setlist" : "Start of setlist")
                 }
-                Button(action: { players.rewind() }) { Image(systemName: "backward.end.fill").font(.title3).frame(width: 24, height: 24) }.help("Back to start")
-                Button(action: { players.skip(-10) }) { Image(systemName: "gobackward.10").font(.title3).frame(width: 24, height: 24) }.help("Back 10 seconds")
+                Button(action: { players.rewind() }) { Image(systemName: "backward.end.fill").font(.title3).frame(width: 24, height: 24) }
+                    .help(players.isTrimmed ? "Back to the start of the trimmed range" : "Back to start")
+                Button(action: { players.skip(-10) }) { Image(systemName: "gobackward.10").font(.title3).frame(width: 24, height: 24) }
+                    .help("Back 10 seconds")
                 Button(action: { players.playing != nil ? players.pause() : players.resume() }) {
                     Image(systemName: players.playing != nil ? "pause.fill" : "play.fill").font(.title3).frame(width: 24, height: 24)
                 }.keyboardShortcut(.space, modifiers: []).help("Play or pause")
@@ -35,14 +39,17 @@ struct TransportBar: View {
                     .help(players.upNext.map { "Play next in setlist: \($0.rowName)" } ?? "End of setlist")
                 }
                 Text(clock(players.currentTime)).monospacedDigit().font(.caption)
-                Slider(value: Binding(get: { players.currentTime }, set: { players.currentTime = $0 }),
-                       in: 0...max(players.duration, 0.1),
+                Slider(value: Binding(get: { min(max(players.currentTime, rawStart), rawEnd) },
+                                      set: { players.currentTime = $0 }),
+                       in: rawStart...rawEnd,
                        onEditingChanged: { editing in
                            players.isScrubbing = editing
                            if !editing { players.seek(to: players.currentTime) }
                        })
-                    .help("Drag to move through the song. The time on the left is where you are; the time on the right is the total length.")
-                Text(clock(players.duration)).monospacedDigit().font(.caption)
+                    .help(players.isTrimmed
+                          ? "Drag to move through the trimmed range. The time on the left is where you are; the time on the right is the trim end."
+                          : "Drag to move through the song. The time on the left is where you are; the time on the right is the total length.")
+                Text(clock(rawEnd)).monospacedDigit().font(.caption)
                 Button {
                     showLyrics = true
                 } label: {
@@ -54,7 +61,7 @@ struct TransportBar: View {
                       ? "Open the lyrics follow view: large lines that follow playback by the clock, with a manual offset."
                       : "Load a finished song with saved lyrics to follow them here.")
                 .accessibilityLabel("Follow lyrics")
-                Text(song.map { $0.rowName + ($0.quality == "draft" ? " · draft" : "") + (players.setlistName.map { " · \($0)" } ?? "") } ?? "Press a song's play button to load it")
+                Text(song.map { $0.rowName + ($0.quality == "draft" ? " · draft" : "") + (players.isTrimmed ? " · trimmed" : "") + (players.setlistName.map { " · \($0)" } ?? "") } ?? "Press a song's play button to load it")
                     .font(.caption).foregroundStyle(loaded ? .primary : .secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 260, alignment: .trailing)
                     .help("The song loaded in the player. Press a song's play button in the list to load it.")
             }

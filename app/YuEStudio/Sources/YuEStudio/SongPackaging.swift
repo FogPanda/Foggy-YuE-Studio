@@ -22,6 +22,9 @@ extension SongExport {
             "Instrumental: \(instrumental ? "yes" : "no")",
         ]
         if song.truncated { lines.append("Truncated: yes") }
+        if let trim = song.effectiveTrim {
+            lines.append("Trim: \(String(format: "%.2f", trim.start))–\(String(format: "%.2f", trim.end)) seconds (\(String(format: "%.2f", trim.length)) seconds selected)")
+        }
         lines.append("Style: \(style)")
         return lines.joined(separator: "\n") + "\n"
     }
@@ -41,7 +44,12 @@ extension SongExport {
         }
         try fm.createDirectory(at: destination, withIntermediateDirectories: true)
         do {
-            try copyAudio(song, to: destination.appendingPathComponent("audio.flac"))
+            let audioDestination = destination.appendingPathComponent("audio.flac")
+            if let trim = song.effectiveTrim {
+                try exportTrimmedAudio(song, trim: trim, to: audioDestination)
+            } else {
+                try copyAudio(song, to: audioDestination)
+            }
             let savedLyrics = lyrics(for: song)
             if !savedLyrics.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 try write(savedLyrics, to: destination.appendingPathComponent("lyrics.txt"))

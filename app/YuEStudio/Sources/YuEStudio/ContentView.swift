@@ -805,8 +805,18 @@ private struct SongRow: View {
             }
         }
     }
+    private enum RowSheet: Identifiable {
+        case prompt(PromptDraft)
+        case trim
+        var id: String {
+            switch self {
+            case .prompt(let draft): return "prompt-\(draft.id)"
+            case .trim: return "trim"
+            }
+        }
+    }
     @State private var deleteAlert: DeleteAlert?
-    @State private var promptDraft: PromptDraft?
+    @State private var rowSheet: RowSheet?
 
     /// The one action that matters for this row's state, kept visible next to the overflow menu.
     private var isSynthesizable: Bool {
@@ -858,6 +868,10 @@ private struct SongRow: View {
                             Tag("truncated", color: .orange)
                                 .help("The song reached its maximum length before the model finished.")
                         }
+                        if song.isTrimmed, let trim = song.effectiveTrim {
+                            Tag("trimmed", color: .accentColor)
+                                .help("Plays and exports from \(String(format: "%.1f", trim.start)) s to \(String(format: "%.1f", trim.end)) s. Use Trim song… to change or remove it.")
+                        }
                     }
                     Spacer(minLength: 0)
                 }
@@ -907,7 +921,7 @@ private struct SongRow: View {
                 Button("Reuse settings") { onReuse(song) }
                     .disabled(!song.hasRequest)
                     .help("Copy this song's style, lyrics, seed and score back into the form.")
-                Button("Save to prompt library…") { promptDraft = song.promptDraft() }
+                Button("Save to prompt library…") { if let draft = song.promptDraft() { rowSheet = .prompt(draft) } }
                     .disabled(!song.hasRequest)
                     .help("Save this song's description, lyrics, planning and instrumental choice as a reusable prompt.")
                 if !song.score.isEmpty {
@@ -964,12 +978,16 @@ private struct SongRow: View {
                     .disabled(!song.hasRequest || song.inFlight || !backend.connected)
                     .help("Generate this song again with the same seed and settings using a different model.")
                 Divider()
+                Button("Trim song…") { rowSheet = .trim }
+                    .disabled(song.status != .ready)
+                    .help("Choose where playback and exports start and end without changing the original audio.")
+                Divider()
                 Button("Export audio (FLAC)…") { exportAudio(song, extension: "flac") }
                     .disabled(song.status != .ready)
-                    .help("Save a copy of this song's lossless FLAC audio to another folder.")
+                    .help(song.isTrimmed ? "Save the trimmed song's audio as a lossless FLAC file." : "Save a copy of this song's lossless FLAC audio to another folder.")
                 Button("Export audio (WAV)…") { exportAudio(song, extension: "wav") }
                     .disabled(song.status != .ready)
-                    .help("Save a copy of this song's audio as a 16-bit WAV file.")
+                    .help(song.isTrimmed ? "Save the trimmed song's audio as a 16-bit WAV file." : "Save a copy of this song's audio as a 16-bit WAV file.")
                 Button("Export score (ABC)…") { exportScore(song) }
                     .disabled(song.score.isEmpty)
                     .help("Save this song's ABC score to a file.")
@@ -981,7 +999,7 @@ private struct SongRow: View {
                     .help("Save this song's saved lyrics as a plain text file.")
                 Button("Export song package…") { exportPackage(song) }
                     .disabled(song.status != .ready)
-                    .help("Save a folder with the audio, saved lyrics when present, ABC score when present, and a small details file.")
+                    .help(song.isTrimmed ? "Save a folder with the trimmed audio, saved lyrics when present, ABC score when present, and a small details file." : "Save a folder with the audio, saved lyrics when present, ABC score when present, and a small details file.")
                 Divider()
                 Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: song.path)]) }
                     .disabled(song.status != .ready)
@@ -1001,7 +1019,7 @@ private struct SongRow: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("More actions: reuse settings, save prompt, score, favorites, setlists, projects, compare decoders, re-render, export, reveal, copy path, delete")
+            .help("More actions: reuse settings, save prompt, score, favorites, setlists, projects, compare decoders, re-render, trim, export, reveal, copy path, delete")
             .accessibilityLabel("More actions for \(song.rowName)")
         }
         .padding(.vertical, 6)
@@ -1022,8 +1040,16 @@ private struct SongRow: View {
                              dismissButton: .default(Text("OK")))
             }
         }
-        .sheet(item: $promptDraft) { draft in
-            SavePromptSheet(draft: draft) { message in backend.append(message) }
+        .sheet(item: $rowSheet) { sheet in
+            switch sheet {
+            case .prompt(let draft):
+                SavePromptSheet(draft: draft) { message in backend.append(message) }
+            case .trim:
+                TrimSheet(song: song, players: players) { updated in
+                    players.applyTrim(updated)
+                    backend.rescan()
+                }
+            }
         }
     }
 

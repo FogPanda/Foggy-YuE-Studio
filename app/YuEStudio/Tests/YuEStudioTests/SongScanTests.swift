@@ -61,6 +61,24 @@ final class SongScanTests: XCTestCase {
         XCTAssertFalse(songs[1].hasRequest)
     }
 
+    func testScanReadsSavedTrimAndIgnoresFullRangeTrim() throws {
+        let dir = root.appendingPathComponent("run/song1")
+        try write("", to: dir.appendingPathComponent("audio.flac"))
+        try write(#"{"audio_seconds": 30, "seed": 9}"#, to: dir.appendingPathComponent("result.json"))
+        try SongTrim.save(SongTrim(start: 2, end: 12), in: dir)
+
+        var songs = Song.scan(root)
+        XCTAssertEqual(songs.count, 1)
+        XCTAssertEqual(songs[0].trim, SongTrim(start: 2, end: 12))
+        XCTAssertTrue(songs[0].isTrimmed)
+        XCTAssertEqual(songs[0].effectiveTrim, SongTrim(start: 2, end: 12))
+
+        try SongTrim.save(SongTrim(start: 0, end: 30), in: dir)
+        songs = Song.scan(root)
+        XCTAssertNil(songs[0].trim)
+        XCTAssertFalse(songs[0].isTrimmed)
+    }
+
     func testTruncationAlsoComesFromTokens() throws {
         let dir = root.appendingPathComponent("run/song1")
         try write("", to: dir.appendingPathComponent("audio.flac"))

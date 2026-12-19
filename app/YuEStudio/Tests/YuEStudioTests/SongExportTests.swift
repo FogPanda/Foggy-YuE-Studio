@@ -1,4 +1,5 @@
 import XCTest
+import AVFoundation
 @testable import YuEStudio
 
 final class SongExportTests: XCTestCase {
@@ -78,6 +79,42 @@ final class SongExportTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.appendingPathComponent("lyrics.txt").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.appendingPathComponent("score.abc").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: destination.appendingPathComponent("details.txt").path))
+    }
+
+    func testDetailsIncludeTrimRange() throws {
+        var song = makeSong()
+        song.seconds = 30
+        song.trim = SongTrim(start: 2, end: 12.5)
+        let details = SongExport.details(for: song)
+        XCTAssertTrue(details.contains("Trim: 2.00–12.50 seconds (10.50 seconds selected)"))
+    }
+
+    func testTrimmedExportWritesOnlySelectedRange() throws {
+        let realDir = directory.appendingPathComponent("trimmed")
+        let source = realDir.appendingPathComponent("audio.flac")
+        try AudioFixture.writeTone(to: source, seconds: 3)
+        var song = Song(run: "run", index: 2, path: source.path, score: "", seconds: 3, seed: 7,
+                        truncated: false, status: .ready, quality: "full", title: "Tone")
+        song.trim = SongTrim(start: 0.5, end: 2.0)
+
+        let flac = directory.appendingPathComponent("out.flac")
+        try SongExport.exportAudio(song, to: flac)
+        XCTAssertEqual(try AudioFixture.duration(of: flac), 1.5, accuracy: 0.02)
+
+        let wav = directory.appendingPathComponent("out.wav")
+        try SongExport.exportAudio(song, to: wav)
+        XCTAssertEqual(try AudioFixture.duration(of: wav), 1.5, accuracy: 0.02)
+        let wavFile = try AVAudioFile(forReading: wav)
+        XCTAssertEqual(wavFile.fileFormat.settings[AVLinearPCMBitDepthKey] as? Int, 16)
+
+        // The original audio is untouched.
+        XCTAssertEqual(try AudioFixture.duration(of: source), 3.0, accuracy: 0.02)
+
+        let packageRoot = directory.appendingPathComponent("Exports")
+        let package = try SongExport.exportPackage(song, to: packageRoot)
+        XCTAssertEqual(try AudioFixture.duration(of: package.appendingPathComponent("audio.flac")), 1.5, accuracy: 0.02)
+        let details = try String(contentsOf: package.appendingPathComponent("details.txt"), encoding: .utf8)
+        XCTAssertTrue(details.contains("Trim: 0.50–2.00 seconds"))
     }
 
     func testExportPackageRollsBackWhenAudioIsMissing() throws {

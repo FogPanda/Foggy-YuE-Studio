@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 
 /// A reusable description and lyric pair, saved by the user.
 ///
@@ -156,8 +157,13 @@ enum SongExport {
     }
 
     /// Save the song's audio outside the songs folder. FLAC is copied losslessly; WAV is
-    /// converted with macOS's built-in `afconvert` so no extra download is needed.
+    /// converted with macOS's built-in `afconvert` so no extra download is needed. A trimmed
+    /// song exports only its saved range, decoded and re-encoded without touching the original.
     static func exportAudio(_ song: Song, to url: URL) throws {
+        if let trim = song.effectiveTrim {
+            try exportTrimmedAudio(song, trim: trim, to: url)
+            return
+        }
         if url.pathExtension.lowercased() != "wav" {
             try copyAudio(song, to: url)
             return
@@ -175,6 +181,50 @@ enum SongExport {
         try process.run()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    /// Decode the saved trim range and write it as a 16-bit WAV (`.wav`) or lossless FLAC.
+    static func exportTrimmedAudio(_ song: Song, trim: SongTrim, to url: URL) throws {
+        let source = URL(fileURLWithPath: song.path)
+        guard FileManager.default.fileExists(atPath: source.path) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        if FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+        let input = try AVAudioFile(forReading: source)
+        let format = input.processingFormat
+        let sampleRate = format.sampleRate
+        let total = input.length
+        guard sampleRate > 0, total > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        let startFrame = max(0, min(total, AVAudioFramePosition((trim.start * sampleRate).rounded())))
+        let endFrame = max(startFrame, min(total, AVAudioFramePosition((trim.end * sampleRate).rounded())))
+        let frames = AVAudioFrameCount(endFrame - startFrame)
+        guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        input.framePosition = startFrame
+        try input.read(into: buffer, frameCount: frames)
+        guard buffer.frameLength > 0 else { throw CocoaError(.fileReadCorruptFile) }
+
+        let channels = Int(format.channelCount)
+        let isWAV = url.pathExtension.lowercased() == "wav"
+        let settings: [String: Any] = isWAV ? [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: channels,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ] : [
+            AVFormatIDKey: kAudioFormatFLAC,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: channels,
+            AVLinearPCMBitDepthKey: 16,
+        ]
+        let output = try AVAudioFile(forWriting: url, settings: settings)
+        try output.write(from: buffer)
     }
 
     static func write(_ text: String, to url: URL) throws {

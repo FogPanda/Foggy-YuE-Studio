@@ -26,7 +26,17 @@ struct Song: Identifiable, Equatable {
     var synthSeconds = 0.0                       // saved synthesis (NAR) time
     var decodeSeconds = 0.0                      // saved decoder (VAE) time
     var model = ""                               // model that rendered this song, when saved
+    var trim: SongTrim? = nil                    // saved non-destructive start/end range, when trimmed
     var directory: URL { URL(fileURLWithPath: path).deletingLastPathComponent() }
+
+    /// The trimmed range when it actually shortens the song, or nil for the full song.
+    var effectiveTrim: SongTrim? {
+        guard status == .ready, let trim,
+              let valid = SongTrim.normalized(start: trim.start, end: trim.end, duration: seconds),
+              valid.isEffective(duration: seconds) else { return nil }
+        return valid
+    }
+    var isTrimmed: Bool { effectiveTrim != nil }
     var inFlight: Bool { [.queued, .planning, .tokens, .synth, .decode].contains(status) }
     var runLabel: String {
         let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
@@ -126,12 +136,14 @@ struct Song: Identifiable, Equatable {
                 let truncated = (result?["truncated"] as? [String: Bool])?.values.contains(true) ?? (tokens?["truncated"] as? Bool ?? false)
                 let quality = result?["quality"] as? String ?? tokens?["quality"] as? String ?? "full"
                 let saved = timing(result: result, tokens: tokens, quality: quality)
+                let seconds = result?["audio_seconds"] as? Double ?? ((tokens?["frames"] as? Double ?? 0) / 25)
                 var song = Song(run: run.lastPathComponent, index: Int(dir.lastPathComponent.dropFirst(4)) ?? 0, path: audio.path,
                                 score: (try? String(contentsOf: dir.appendingPathComponent("score.abc"), encoding: .utf8)) ?? "",
-                                seconds: result?["audio_seconds"] as? Double ?? ((tokens?["frames"] as? Double ?? 0) / 25),
+                                seconds: seconds,
                                 seed: request?["seed"] as? Int ?? 0, truncated: truncated, status: hasAudio ? .ready : .stalled,
                                 quality: quality, detail: hasAudio ? "" : "tokens saved · not synthesized yet",
                                 title: (result?["title"] as? String) ?? (tokens?["title"] as? String) ?? "")
+                song.trim = hasAudio ? SongTrim.load(in: dir, duration: seconds) : nil
                 song.steps = saved.steps
                 song.tokenSeconds = saved.tokenSeconds
                 song.synthSeconds = hasAudio ? saved.synthSeconds : 0

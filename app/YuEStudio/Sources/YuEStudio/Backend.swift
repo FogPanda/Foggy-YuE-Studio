@@ -187,6 +187,7 @@ final class Backend: ObservableObject {
             song.synthSeconds = saved.synthSeconds
             song.decodeSeconds = saved.decodeSeconds
             song.model = saved.model
+            song.trim = SongTrim.load(in: song.directory, duration: seconds)
             if let i = songs.firstIndex(where: { $0.path == path }) { songs[i] = song } else { songs.append(song) }
             sortSongs(); updateBusy()
 
@@ -345,6 +346,7 @@ final class Backend: ObservableObject {
                 if disk.synthSeconds > 0 { merged.synthSeconds = disk.synthSeconds }
                 if disk.decodeSeconds > 0 { merged.decodeSeconds = disk.decodeSeconds }
                 if !disk.model.isEmpty { merged.model = disk.model }
+                merged.trim = disk.trim
                 merged.waiting = false; merged.stageStartedAt = nil
                 return merged
             }

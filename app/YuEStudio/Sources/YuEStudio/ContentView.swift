@@ -703,6 +703,8 @@ private struct ResultsPanel: View {
                     .accessibilityLabel("Setlists")
                 }
                 Spacer()
+                MascotView(size: 38)
+                    .help("Foggy the panda, your YuE Studio mascot.")
                 Button("Open songs folder") { NSWorkspace.shared.open(Paths.output) }.font(.callout)
                     .help("Open the folder where finished songs are saved in Finder.")
             }.padding(.horizontal, 8).padding(.vertical, 4).background(.bar)

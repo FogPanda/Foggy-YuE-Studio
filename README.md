@@ -53,9 +53,10 @@ documentation, see [tonywestonuk/YuE-Studio](https://github.com/tonywestonuk/YuE
   click-to-seek and Sync from here line it up with the singing. The offset is remembered for each
   song until you reset it.
 
-- **Foggy the panda mascot.** A little chibi panda drawn in SwiftUI greets the empty song list,
-  accompanies first-run setup and sits at the bottom of the help guide. It follows the accent
-  colour and light/dark appearance, and holds still when Reduce Motion is on.
+- **Foggy the panda mascot.** A little chibi panda drawn in SwiftUI sits beside the Songs
+  heading, greets the empty song list, accompanies first-run setup and sits at the bottom of the
+  help guide. It follows the accent colour and light/dark appearance, and holds still when Reduce
+  Motion is on.
 
 ## The app
 

@@ -1,4 +1,4 @@
-<h1 align="center">YuE Studio</h1>
+<h1 align="center">Foggy YuE Studio</h1>
 
 <p align="center"><strong>YuE2 music generation as a native Mac app, tuned for Apple Silicon.</strong></p>
 
@@ -56,7 +56,22 @@ documentation, see [tonywestonuk/YuE-Studio](https://github.com/tonywestonuk/YuE
 - **Foggy the panda mascot.** A little chibi panda drawn in SwiftUI sits beside the Songs
   heading, greets the empty song list, accompanies first-run setup and sits at the bottom of the
   help guide. It follows the accent colour and light/dark appearance, and holds still when Reduce
-  Motion is on.
+  Motion is on. The **Midnight** Foggy illustration is the app icon.
+
+### Foggy artwork and icon previews
+
+Foggy is drawn entirely with SwiftUI shapes in
+[`Mascot.swift`](app/YuEStudio/Sources/YuEStudio/Mascot.swift); the app ships no bitmap mascot
+and uses no image-generation service. The 1024 × 1024 icon concepts in
+[`assets/icon-ideas/`](assets/icon-ideas/README.md) are rendered straight from that same code
+with SwiftUI's `ImageRenderer`. Regenerate all three previews at any time with:
+
+```bash
+bash assets/icon-ideas/render.sh
+```
+
+The [artwork guide](assets/icon-ideas/README.md) documents every layer, coordinate and colour,
+the rendering pipeline, the chosen Midnight app icon and how to update both when Foggy changes.
 
 ## The app
 

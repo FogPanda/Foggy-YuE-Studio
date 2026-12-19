@@ -4,6 +4,10 @@ import SwiftUI
 ///
 /// Drawn with SwiftUI shapes and the current accent colour, so it scales cleanly and follows
 /// light/dark appearance without shipping a bitmap. The little float stops when Reduce Motion is on.
+///
+/// `assets/icon-ideas/README.md` documents every layer and coordinate, and how the Midnight app
+/// icon and the other 1024 x 1024 previews are rendered from this view. Regenerate them with
+/// `bash assets/icon-ideas/render.sh`.
 struct MascotView: View {
     var size: CGFloat = 180
     var animated = true
@@ -58,6 +62,15 @@ struct MascotView: View {
 
     private var character: some View {
         ZStack {
+            // Sleeve reaching out from behind the hoodie to the paw holding the microphone.
+            Capsule()
+                .fill(LinearGradient(colors: [Color.accentColor.opacity(0.95), Color.accentColor.opacity(0.72)],
+                                     startPoint: .top, endPoint: .bottom))
+                .frame(width: 13, height: 31)
+                .overlay(Capsule().stroke(ink.opacity(0.25), lineWidth: 2))
+                .rotationEffect(.degrees(59.4))
+                .position(x: 145.5, y: 146)
+
             // Hoodie body and pocket.
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .fill(LinearGradient(colors: [Color.accentColor.opacity(0.95), Color.accentColor.opacity(0.72)],
@@ -85,11 +98,11 @@ struct MascotView: View {
 
             // Spiky fringe on top of the head.
             Capsule().fill(ink).frame(width: 6, height: 19)
-                .rotationEffect(.degrees(-28)).position(x: 91, y: 47)
+                .rotationEffect(.degrees(-30)).position(x: 91, y: 47)
             Capsule().fill(ink).frame(width: 6, height: 23)
-                .rotationEffect(.degrees(4)).position(x: 100, y: 44)
+                .position(x: 100, y: 44)
             Capsule().fill(ink).frame(width: 6, height: 19)
-                .rotationEffect(.degrees(30)).position(x: 110, y: 47)
+                .rotationEffect(.degrees(30)).position(x: 109, y: 47)
 
             // Panda eye patches.
             Ellipse().fill(ink).frame(width: 36, height: 42)
@@ -113,9 +126,11 @@ struct MascotView: View {
                 .frame(width: 20, height: 9)
                 .position(x: 100, y: 126)
 
-            // Microphone and paw holding it.
-            Capsule().fill(ink).frame(width: 8, height: 30)
-                .rotationEffect(.degrees(20)).position(x: 144, y: 158)
+            // Paw and microphone held out to the side, clear of the chin.
+            Capsule().fill(ink)
+                .frame(width: 7.5, height: 34)
+                .rotationEffect(.degrees(34.8))
+                .position(x: 165, y: 129.5)
             Circle()
                 .fill(LinearGradient(colors: [Color(white: 0.90), Color(white: 0.52)],
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -123,11 +138,14 @@ struct MascotView: View {
                 .overlay(Circle().stroke(Color.white.opacity(0.55), lineWidth: 1.5))
                 .overlay(Circle().fill(Color.white.opacity(0.35)).frame(width: 7, height: 7)
                     .offset(x: -4, y: -4))
-                .position(x: 149, y: 142)
-            Capsule().fill(fur).frame(width: 18, height: 30)
-                .rotationEffect(.degrees(-30)).position(x: 130, y: 153)
-            Capsule().fill(ink.opacity(0.25)).frame(width: 17, height: 2)
-                .rotationEffect(.degrees(60)).position(x: 132, y: 154)
+                .position(x: 173, y: 118)
+            Circle()
+                .fill(fur)
+                .frame(width: 17, height: 17)
+                .overlay(Circle().stroke(ink.opacity(0.3), lineWidth: 1.8))
+                .overlay(Capsule().fill(ink.opacity(0.22)).frame(width: 7, height: 1.5)
+                    .rotationEffect(.degrees(55)))
+                .position(x: 157, y: 141)
         }
         .offset(y: floating ? -4 : 3)
     }

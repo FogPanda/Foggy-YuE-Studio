@@ -54,9 +54,10 @@ documentation, see [tonywestonuk/YuE-Studio](https://github.com/tonywestonuk/YuE
   song until you reset it.
 
 - **Foggy the panda mascot.** A little chibi panda drawn in SwiftUI sits beside the Songs
-  heading, greets the empty song list, accompanies first-run setup and sits at the bottom of the
-  help guide. It follows the accent colour and light/dark appearance, and holds still when Reduce
-  Motion is on. The **Midnight** Foggy illustration is the app icon.
+  heading, greets the empty song list and sits at the bottom of the help guide. It always wears
+  its blue hoodie and follows light/dark appearance, and holds still when Reduce Motion is on.
+  Right-click Foggy and choose Hide Foggy, or switch off Show Foggy the panda in Settings ▸
+  Appearance, to hide him everywhere. The **Midnight** Foggy illustration is the app icon.
 
 ### Foggy artwork and icon previews
 

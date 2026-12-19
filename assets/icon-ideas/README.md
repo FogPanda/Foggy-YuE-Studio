@@ -26,26 +26,27 @@ The only requirements are macOS 14+, `swiftc`, SwiftUI and AppKit (Xcode or the 
 ### 1. Live mascot source: `Mascot.swift`
 
 `MascotView` is a 200 × 200 design canvas of pure SwiftUI shapes. It is used live in the app
-(empty song list, Songs header, Setup, Help sidebar) and, with `animated: false`, as the subject of
-every icon preview. Coordinates below are in the 200 × 200 canvas; SwiftUI `.position` places each
+(empty song list, Songs header, Help sidebar) through `FoggyView`, which respects the
+Settings ▸ Appearance show/hide preference, and, with `animated: false`, as the subject of every
+icon preview. Coordinates below are in the 200 × 200 canvas; SwiftUI `.position` places each
 shape's centre relative to the top-left of that canvas.
 
 #### Layers, back to front
 
 1. **Fog layer** (`fog`, offset ±2 pt while floating)
-   - Accent circle `158 × 158`, `Color.accentColor.opacity(0.09)`, at `(100, 98)`.
+   - Blue halo circle `158 × 158`, `blue.opacity(0.09)`, at `(100, 98)`.
    - Ground/cloud ellipses in `Color.primary`: `136 × 30` at `(100, 183)` opacity `0.07`;
      `74 × 20` at `(45, 172)` and `68 × 18` at `(159, 170)` opacity `0.05`.
 2. **Character** (`character`, offset `-4` or `+3` pt; `floating` state)
-   - **Arm/sleeve:** capsule `13 × 31`, vertical accent gradient `opacity 0.95 → 0.72` with
+   - **Arm/sleeve:** capsule `13 × 31`, vertical blue gradient `opacity 0.95 → 0.72` with
      `ink.opacity(0.25)` 2 pt outline, rotated `59.4°`, at `(145.5, 146)`. Drawn before the
      body/head in the ZStack so it emerges from behind the blue hoodie's right shoulder.
    - **Hoodie body:** rounded rectangle `78 × 62`, continuous corner radius `28`, gradient
-     `accent.opacity(0.95) → accent.opacity(0.72)` top-to-bottom, stroke `ink.opacity(0.25)` 2 pt,
+     `blue.opacity(0.95) → blue.opacity(0.72)` top-to-bottom, stroke `ink.opacity(0.25)` 2 pt,
      at `(100, 158)`.
    - **Pocket:** white capsule `34 × 8` at `opacity 0.22`, at `(100, 172)`.
    - **Ears:** two circles `38 × 38` in `ink` with `white.opacity(0.14)` 2 pt rim and a
-     `15 × 15` inner circle in `accent.opacity(0.6)`, at `(56, 49)` and `(144, 49)`.
+     `15 × 15` inner circle in `blue.opacity(0.6)`, at `(56, 49)` and `(144, 49)`.
    - **Head:** ellipse `124 × 108` at `(100, 96)` filled with `fur` (`rgb 0.99, 0.985, 0.97`)
      fading to `rgb 0.945, 0.94, 0.92`, rim `ink.opacity(0.35)` 2.5 pt.
    - **Hair/fringe:** three `ink` capsules, all width `6`: left `height 19`, rotation `-28°`,
@@ -70,19 +71,22 @@ shape's centre relative to the top-left of that canvas.
      handle passes into the paw; the visible handle segment between paw and mic head is about
      8.5 canvas units.
 3. **Notes layer** (`notes`)
-   - `music.note` 23 pt semibold `accent.opacity(0.85)` at `(174, 55)`, bobbing ±6/5 pt.
-   - Mirrored `music.note` 17 pt semibold `accent.opacity(0.55)` rotated `-12°` at `(29, 78)`,
+   - `music.note` 23 pt semibold `blue.opacity(0.85)` at `(174, 55)`, bobbing ±6/5 pt.
+   - Mirrored `music.note` 17 pt semibold `blue.opacity(0.55)` rotated `-12°` at `(29, 78)`,
      bobbing the opposite way.
    - `sparkle` 12 pt bold `yellow.opacity(0.9)` at `(44, 38)`, fading between `0.45` and `1`.
 
 #### Sizing, colour and motion
 
 - The view lays out in a `200 × 200` frame, then scales by `size / 200` inside a `size × size`
-  frame. `size` defaults to `180`; icons pass `790`, `1080` or `760` (see below).
-- `ink` is `rgb 0.16, 0.16, 0.21`; `fur` is `rgb 0.99, 0.985, 0.97`. Hoodie, ear centres and note
-  accents use `Color.accentColor`, so the live app mascot follows the user's chosen theme accent.
-  Icon previews force `#007AFF` (`rgb 0, 0.478, 1`) so system accent settings cannot change the
-  generated files.
+  frame. `size` defaults to `180`; the app uses `200` in the empty song list, `46` in the Songs
+  header and `96` in the Help sidebar; icons pass `790`, `1080` or `760` (see below).
+- `ink` is `rgb 0.16, 0.16, 0.21`; `fur` is `rgb 0.99, 0.985, 0.97`; `blue` is `rgb 0, 0.478, 1`
+  (`#007AFF`). The halo, hoodie, sleeve, ear centres and note accents all use the fixed `blue`,
+  so Foggy looks the same in every theme accent and matches the Midnight app icon.
+- `FoggyView` wraps `MascotView` for the app and reads `showFoggy` from `@AppStorage` (default
+  `true`), so the Settings ▸ Appearance toggle and right-click Hide Foggy remove him from every
+  in-app location at once. `HelpView` reads the same key directly.
 - With `animated: true` (the app default), `.onAppear` starts a 2.2 s `easeInOut` autoreversing
   repeat of the `floating` state, moving fog/character/notes slightly. With
   `animated: false` (icons) or `accessibilityReduceMotion`, Foggy stays still.
@@ -96,7 +100,6 @@ Every concept is wrapped in `IconCanvas`:
 - Content is an `860 × 860` square clipped to a continuous rounded rectangle with corner radius
   `195`, with a top-leading-to-bottom-trailing border gradient `white 0.55 → 0.06` at 5 pt and a
   black `0.30` drop shadow (radius 20, y 14).
-- Fixed preview accent is applied as `.accentColor(Color(red: 0, green: 0.478, blue: 1))`.
 - `ImageRenderer(content:)` runs at `scale = 1` (1024 × 1024 pixels, sRGB), converting its
   `CGImage` through `NSBitmapImageRep` to PNG.
 
@@ -149,7 +152,7 @@ Every concept is wrapped in `IconCanvas`:
 - `foggy-icon-b-sunrise.png`
 - `foggy-icon-c-fogbank.png`
 
-Each file is a 1024 × 1024 RGBA PNG. All geometry, colours, offsets and the fixed preview accent
+Each file is a 1024 × 1024 RGBA PNG. All geometry, colours and offsets
 are constants in `Mascot.swift` and `RenderFoggyIcons.swift`; there is no randomness, time, network
 or user data in the pipeline. Antialiasing and SF Symbols glyph rasterisation can vary by a pixel
 across macOS/Xcode versions, but layout and colours stay the same.
@@ -210,6 +213,7 @@ sips -g pixelWidth -g pixelHeight assets/icon-ideas/foggy-icon-*.png
   `icon.json` sets a matching dark-navy fill (`rgb 0.05, 0.07, 0.22`) and turns off Icon Composer's
   extra glass/translucency layer, so the compiled icon keeps the Midnight artwork without a
   bright secondary frame.
-- **Preview the mascot live**: the same `MascotView` appears in the empty song list, the Songs
-  header, Setup and the Help guide; build the app to see it with the current theme accent and
-  light/dark appearance.
+- **Preview the mascot live**: the same `MascotView` (through `FoggyView`) appears in the empty
+  song list, the Songs header and the Help guide; build the app to see it in its fixed blue and
+  the current light/dark appearance. Right-click Foggy or use Settings ▸ Appearance to hide or
+  show him.

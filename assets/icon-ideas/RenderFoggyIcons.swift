@@ -13,10 +13,6 @@ import SwiftUI
 import AppKit
 import Foundation
 
-/// Fixed accent for the preview files, so regenerating them does not inherit the Mac's current
-/// system accent colour. This is SwiftUI's standard blue (#007AFF / rgb 0, 122, 255).
-private let foggyPreviewAccent = Color(red: 0, green: 0.478, blue: 1)
-
 /// The shared 1024x1024 macOS icon silhouette: a transparent canvas, a centred 860x860
 /// continuous rounded rectangle (corner radius 195), a subtle top-left glass edge and a drop
 /// shadow. Keeping the shape here makes all three concepts directly comparable as app icons.
@@ -28,7 +24,6 @@ struct IconCanvas<Content: View>: View {
             Color.clear
             content
                 .frame(width: 860, height: 860)
-                .accentColor(foggyPreviewAccent)
                 .clipShape(RoundedRectangle(cornerRadius: 195, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 195, style: .continuous)

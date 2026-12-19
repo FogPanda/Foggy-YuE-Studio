@@ -5,6 +5,7 @@ struct HelpView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selection: String
     @State private var query = ""
+    @AppStorage(FoggyPreferences.visibleKey) private var showFoggy = true
 
     init(topic: String = "writing") {
         _selection = State(initialValue: HelpGuide.topic(id: topic)?.id ?? "writing")
@@ -80,13 +81,19 @@ struct HelpView: View {
                 }
             }
             Spacer(minLength: 0)
-            VStack(spacing: 2) {
-                MascotView(size: 86)
-                Text("Foggy").font(.caption).foregroundStyle(.secondary)
+            if showFoggy {
+                VStack(spacing: 2) {
+                    MascotView(size: 96)
+                    Text("Foggy").font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Foggy the panda mascot")
+                .contextMenu {
+                    Button("Hide Foggy") { showFoggy = false }
+                        .help("Hide the panda mascot. Bring him back in Settings ▸ Appearance.")
+                }
             }
-            .frame(maxWidth: .infinity)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Foggy the panda mascot")
         }
         .padding(14)
         .frame(width: 210)

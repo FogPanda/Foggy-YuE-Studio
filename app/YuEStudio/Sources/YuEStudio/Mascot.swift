@@ -2,8 +2,9 @@ import SwiftUI
 
 /// Foggy, the studio's chibi panda mascot.
 ///
-/// Drawn with SwiftUI shapes and the current accent colour, so it scales cleanly and follows
-/// light/dark appearance without shipping a bitmap. The little float stops when Reduce Motion is on.
+/// Drawn with SwiftUI shapes in Foggy's own blue (matching the Midnight app icon), so he looks
+/// the same in every theme and follows light/dark appearance without shipping a bitmap. The
+/// little float stops when Reduce Motion is on.
 ///
 /// `assets/icon-ideas/README.md` documents every layer and coordinate, and how the Midnight app
 /// icon and the other 1024 x 1024 previews are rendered from this view. Regenerate them with
@@ -17,6 +18,8 @@ struct MascotView: View {
 
     private let ink = Color(red: 0.16, green: 0.16, blue: 0.21)
     private let fur = Color(red: 0.99, green: 0.985, blue: 0.97)
+    /// Foggy's fixed hoodie blue, matching the Midnight icon (#007AFF).
+    private let blue = Color(red: 0, green: 0.478, blue: 1)
 
     var body: some View {
         ZStack {
@@ -40,7 +43,7 @@ struct MascotView: View {
     private var fog: some View {
         ZStack {
             Circle()
-                .fill(Color.accentColor.opacity(0.09))
+                .fill(blue.opacity(0.09))
                 .frame(width: 158, height: 158)
                 .position(x: 100, y: 98)
             Ellipse()
@@ -64,7 +67,7 @@ struct MascotView: View {
         ZStack {
             // Sleeve reaching out from behind the hoodie to the paw holding the microphone.
             Capsule()
-                .fill(LinearGradient(colors: [Color.accentColor.opacity(0.95), Color.accentColor.opacity(0.72)],
+                .fill(LinearGradient(colors: [blue.opacity(0.95), blue.opacity(0.72)],
                                      startPoint: .top, endPoint: .bottom))
                 .frame(width: 13, height: 31)
                 .overlay(Capsule().stroke(ink.opacity(0.25), lineWidth: 2))
@@ -73,7 +76,7 @@ struct MascotView: View {
 
             // Hoodie body and pocket.
             RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(LinearGradient(colors: [Color.accentColor.opacity(0.95), Color.accentColor.opacity(0.72)],
+                .fill(LinearGradient(colors: [blue.opacity(0.95), blue.opacity(0.72)],
                                      startPoint: .top, endPoint: .bottom))
                 .frame(width: 78, height: 62)
                 .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
@@ -154,7 +157,7 @@ struct MascotView: View {
         ZStack {
             Circle().fill(ink).frame(width: 38, height: 38)
                 .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 2))
-            Circle().fill(Color.accentColor.opacity(0.6)).frame(width: 15, height: 15)
+            Circle().fill(blue.opacity(0.6)).frame(width: 15, height: 15)
         }
         .position(x: x, y: y)
     }
@@ -179,12 +182,12 @@ struct MascotView: View {
         ZStack {
             Image(systemName: "music.note")
                 .font(.system(size: 23, weight: .semibold))
-                .foregroundStyle(Color.accentColor.opacity(0.85))
+                .foregroundStyle(blue.opacity(0.85))
                 .position(x: 174, y: 55)
                 .offset(y: floating ? -6 : 5)
             Image(systemName: "music.note")
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Color.accentColor.opacity(0.55))
+                .foregroundStyle(blue.opacity(0.55))
                 .scaleEffect(x: -1)
                 .rotationEffect(.degrees(-12))
                 .position(x: 29, y: 78)
@@ -196,6 +199,32 @@ struct MascotView: View {
                 .opacity(floating ? 1 : 0.45)
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// Preference keys for showing or hiding the mascot.
+enum FoggyPreferences {
+    /// Settings ▸ Appearance toggle. Defaults to on so Foggy stays visible after updating.
+    static let visibleKey = "showFoggy"
+}
+
+/// Foggy, unless he is hidden from his right-click menu or Settings ▸ Appearance.
+struct FoggyView: View {
+    var size: CGFloat = 180
+    var animated = true
+    var help = "Foggy the panda, your YuE Studio mascot."
+
+    @AppStorage(FoggyPreferences.visibleKey) private var visible = true
+
+    var body: some View {
+        if visible {
+            MascotView(size: size, animated: animated)
+                .help(help)
+                .contextMenu {
+                    Button("Hide Foggy") { visible = false }
+                        .help("Hide the panda mascot. Bring him back in Settings ▸ Appearance.")
+                }
+        }
     }
 }
 

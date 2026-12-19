@@ -603,7 +603,7 @@ private struct ResultsPanel: View {
         .overlay {
             if backend.songs.isEmpty {
                 VStack(spacing: 10) {
-                    MascotView(size: 176)
+                    FoggyView(size: 200)
                         .padding(.bottom, -6)
                     Text("No songs yet").font(.title3).bold()
                     Text("Write a style and some lyrics in the left pane, then press Generate. Finished songs appear here.")
@@ -703,8 +703,7 @@ private struct ResultsPanel: View {
                     .accessibilityLabel("Setlists")
                 }
                 Spacer()
-                MascotView(size: 38)
-                    .help("Foggy the panda, your YuE Studio mascot.")
+                FoggyView(size: 46)
                 Button("Open songs folder") { NSWorkspace.shared.open(Paths.output) }.font(.callout)
                     .help("Open the folder where finished songs are saved in Finder.")
             }.padding(.horizontal, 8).padding(.vertical, 4).background(.bar)

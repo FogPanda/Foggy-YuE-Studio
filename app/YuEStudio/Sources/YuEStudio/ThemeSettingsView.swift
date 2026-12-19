@@ -6,6 +6,7 @@ struct AppearanceSettingsView: View {
     @AppStorage(ThemeStore.accentKey) private var accentHex = ""
     @AppStorage(ThemeStore.appearanceKey) private var appearanceRaw = ""
     @AppStorage("notifyWhenDone") private var notifyWhenDone = true
+    @AppStorage(FoggyPreferences.visibleKey) private var showFoggy = true
 
     private var theme: StudioTheme {
         ThemeStore.resolve(presetID: presetID, accentHex: accentHex, appearance: appearanceRaw)
@@ -81,6 +82,21 @@ struct AppearanceSettingsView: View {
                     Spacer()
                     Button("Reset to preset") { choose(basePreset) }
                         .help("Restore this preset's accent colour and appearance.")
+                }
+            }
+
+            Section("Mascot") {
+                HStack(alignment: .center, spacing: 14) {
+                    MascotView(size: 72, animated: false)
+                        .opacity(showFoggy ? 1 : 0.3)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("Show Foggy the panda", isOn: $showFoggy)
+                            .help("Hide or show the little panda mascot around the studio.")
+                        Text("Foggy always wears his blue hoodie. When hidden he leaves the Songs header, the empty song list and the Help guide; right-clicking him also offers Hide Foggy.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
 

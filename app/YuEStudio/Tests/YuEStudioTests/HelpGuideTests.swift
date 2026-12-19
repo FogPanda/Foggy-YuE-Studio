@@ -37,7 +37,8 @@ final class HelpGuideTests: XCTestCase {
             "Lyrics helper", "Insert section", "Appearance themes", "Accent colour",
             "Appearance", "Project folders", "Move to project", "Manage projects…",
             "Menu-bar player", "When the queue finishes",
-            "Render queue", "Pause queue / Resume queue", "Time left estimate", "Follow lyrics"
+            "Render queue", "Pause queue / Resume queue", "Time left estimate", "Follow lyrics",
+            "Foggy the panda"
         ]
         for name in required {
             XCTAssertTrue(names.contains(name), "Missing guide entry for \(name)")

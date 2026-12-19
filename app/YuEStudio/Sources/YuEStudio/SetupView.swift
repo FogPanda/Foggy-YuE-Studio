@@ -4,9 +4,14 @@ struct SetupView: View {
     @EnvironmentObject var installer: Installer
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Setting up YuE Studio").font(.title2).bold()
-            Text("First run only: this installs a private Python runtime, the YuE music model code, and downloads the model weights. It needs about 10 GB of disk space and an internet connection.")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .center, spacing: 16) {
+                MascotView(size: 104)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Setting up YuE Studio").font(.title2).bold()
+                    Text("First run only: this installs a private Python runtime, the YuE music model code, and downloads the model weights. It needs about 10 GB of disk space and an internet connection.")
+                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if installer.state != .running {
                 ModelsFolderView(relaunchNote: false) { installer.check() }
             }

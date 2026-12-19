@@ -602,13 +602,18 @@ private struct ResultsPanel: View {
         .onAppear { reloadLibraryMetadata() }
         .overlay {
             if backend.songs.isEmpty {
-                ContentUnavailableView {
-                    Label("No songs yet", systemImage: "music.note.list")
-                } description: {
+                VStack(spacing: 10) {
+                    MascotView(size: 176)
+                        .padding(.bottom, -6)
+                    Text("No songs yet").font(.title3).bold()
                     Text("Write a style and some lyrics in the left pane, then press Generate. Finished songs appear here.")
-                } actions: {
+                        .font(.callout).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 340)
                     Button("Open songs folder") { NSWorkspace.shared.open(Paths.output) }
+                        .padding(.top, 4)
                 }
+                .padding(24)
             } else if let selectedProject, runs.isEmpty && !backend.songs.contains(where: { $0.inFlight && matchesProject($0) && matchesText($0) }) {
                 ContentUnavailableView {
                     Label("No songs in “\(selectedProject)”", systemImage: "folder")

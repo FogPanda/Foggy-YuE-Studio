@@ -346,7 +346,9 @@ enum HelpGuide {
                 HelpEntry(name: "Menu-bar player",
                           text: "The music-note icon in the macOS menu bar shows the current song and lets you play or pause, skip ten seconds or rewind while the app window is out of the way."),
                 HelpEntry(name: "When the queue finishes",
-                          text: "The Dock icon shows a badge with the number of active songs and bounces when the last song finishes. Packaged app builds also show a notification; switch this off in Settings ▸ Appearance.")
+                          text: "The Dock icon shows a badge with the number of active songs and bounces when the last song finishes. Packaged app builds also show a notification; switch this off in Settings ▸ Appearance."),
+                HelpEntry(name: "Foggy the panda",
+                          text: "Foggy is the studio's little chibi panda mascot. It greets you in the empty song list, watches the first setup and sits at the bottom of this guide. It is decoration only, follows your accent colour and appearance, and stops bobbing if Reduce Motion is on.")
             ]
         )
     ]

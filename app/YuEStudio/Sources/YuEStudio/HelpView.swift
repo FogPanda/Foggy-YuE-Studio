@@ -80,6 +80,13 @@ struct HelpView: View {
                 }
             }
             Spacer(minLength: 0)
+            VStack(spacing: 2) {
+                MascotView(size: 86)
+                Text("Foggy").font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Foggy the panda mascot")
         }
         .padding(14)
         .frame(width: 210)

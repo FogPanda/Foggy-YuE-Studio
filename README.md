@@ -83,12 +83,39 @@ documentation, see [tonywestonuk/YuE-Studio](https://github.com/tonywestonuk/YuE
   external SSD: choose the folder on the installer screen or later in Settings (Cmd-,), which
   offers to move already downloaded models there.
 
-**Requirements.** A Mac with Apple Silicon and macOS 14 or later; 32 GB of memory is
-comfortable, 16 GB works (the worker adapts). About 10 GB of disk.
+### Requirements for this fork
 
-**Install.** Download `YuE-Studio.dmg` from the
-[Releases](https://github.com/tonywestonuk/YuE-Studio/releases) page, drag the app to
-Applications, launch it and press Install.
+- An Apple Silicon Mac (M1 or newer) and macOS 14 Sonoma or later. Intel Macs are not supported.
+- **Memory:** 16 GB works with the default 3B model and Full (GPU), which is the lightest setup.
+  32 GB or more is comfortable and turns on the overlapping GPU + Neural Engine path, MLX token
+  decoding and larger song batches automatically. The optional 4.6B model with GPU + Neural
+  Engine is a heavy, 64 GB-class setup (the worker's budget is about 24 GB).
+- **Disk:** about 10 GB free for the first run: the app payload, a private Python 3.12 runtime,
+  packages, and the default `m-a-p/YuE2-3B` + VAE weights (about 7 GB). Optional extras need
+  much more room: the 4.6B model and extra decoders (a model folder measured about 27 GB) and
+  SheetSage2 transcription (about 2 GB).
+- **Internet on first run** to download Python packages and model weights from PyPI and Hugging
+  Face. Generating songs afterwards needs no account or cloud service.
+- **To build from source or make a DMG:** Xcode (Swift 5.9+ / macOS 14 SDK, `clang` and `actool`)
+  and `uv` on the PATH. Python itself is downloaded by the installer. People using an
+  already-built app do not need Xcode, `uv` or Python installed.
+
+### Install
+
+This fork does not publish its own prebuilt DMG. [Tony Weston's Releases
+page](https://github.com/tonywestonuk/YuE-Studio/releases) hosts the official build of the
+original YuE Studio — downloading it installs upstream without this fork's additions. To run
+this fork instead:
+
+- **Build the app locally:** with Xcode and `uv` installed, run `bash app/package.sh` from the
+  repo root, open `dist/YuE Studio.app`, launch it and press Install. It is ad-hoc signed by
+  default, so macOS may ask you to confirm it in Privacy & Security; set `SIGN_IDENTITY` and
+  `NOTARY_PROFILE` for a signed, notarized build.
+- **Or run from source:** follow [Run from source](#run-from-source) below.
+
+The packaged app currently keeps upstream's bundle identifier (`com.tonyweston.yuestudio`) and
+uses the `~/Library/Application Support/YuE Studio` support folder, so keep only one copy in
+Applications: the fork and original would share settings and the installed runtime there.
 
 ## Under the hood
 

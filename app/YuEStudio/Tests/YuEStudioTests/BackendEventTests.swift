@@ -55,6 +55,87 @@ final class BackendEventTests: XCTestCase {
         XCTAssertNil(events.last?.2)
     }
 
+    func testMoveWaitingSongUpdatesOrderImmediatelyAndSkipsRunning() {
+        let backend = Backend()
+        backend.connected = true
+        let room = FileManager.default.temporaryDirectory.appendingPathComponent("BackendEventTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: room) }
+        let paths = (1...3).map { room.appendingPathComponent("run/song\($0)/audio.flac").path }
+        backend.apply(.started(output: room.appendingPathComponent("run").path, title: "", songs: paths.enumerated().map {
+            WorkerEvent.QueuedSong(path: $0.element, index: $0.offset + 1, seed: $0.offset + 1, priority: $0.offset + 1)
+        }))
+        backend.apply(.waiting(path: paths[0], waiting: false))
+
+        backend.moveWaitingSong(paths[2], up: true)
+        XCTAssertEqual(backend.songs.map(\.priority), [1, 3, 2])
+        XCTAssertEqual(QueueOrder.waiting(backend.songs).map(\.path), [paths[2], paths[1]])
+
+        // The song is now first among the waiting ones; asking again changes nothing.
+        backend.moveWaitingSong(paths[2], up: true)
+        XCTAssertEqual(backend.songs.map(\.priority), [1, 3, 2])
+    }
+
+    func testWaitingReorderedAndPausedUpdateTheQueueState() {
+        let backend = Backend()
+        let room = FileManager.default.temporaryDirectory.appendingPathComponent("BackendEventTests-\(UUID().uuidString)")
+        let first = room.appendingPathComponent("run/song1/audio.flac").path
+        let second = room.appendingPathComponent("run/song2/audio.flac").path
+        defer { try? FileManager.default.removeItem(at: room) }
+        backend.apply(.started(output: room.appendingPathComponent("run").path, title: "Neon", songs: [
+            WorkerEvent.QueuedSong(path: first, index: 1, seed: 1, priority: 1, steps: 32, quality: "full"),
+            WorkerEvent.QueuedSong(path: second, index: 2, seed: 2, priority: 2, steps: 8, quality: "draft"),
+        ]))
+        XCTAssertEqual(backend.songs.map(\.steps), [32, 8])
+        XCTAssertEqual(backend.songs.map(\.quality), ["full", "draft"])
+        XCTAssertTrue(backend.songs.allSatisfy { $0.waiting })
+        XCTAssertNotNil(backend.songs[0].stageStartedAt)
+
+        backend.apply(.stage(path: first, stage: "tokens", detail: "generating song tokens", engine: "mlx", priority: 1))
+        backend.apply(.waiting(path: first, waiting: false))
+        XCTAssertFalse(backend.songs[0].waiting)
+        XCTAssertNotNil(backend.songs[0].stageStartedAt)
+
+        backend.apply(.waiting(path: second, waiting: true))
+        XCTAssertTrue(backend.songs[1].waiting)
+
+        backend.apply(.reordered(songs: [WorkerEvent.ReorderedSong(path: second, priority: 1),
+                                         WorkerEvent.ReorderedSong(path: first, priority: 2)]))
+        XCTAssertEqual(backend.songs.map(\.priority), [2, 1])
+
+        backend.apply(.paused(true))
+        XCTAssertTrue(backend.queuePaused)
+        backend.apply(.paused(false))
+        XCTAssertFalse(backend.queuePaused)
+    }
+
+    func testSongEventReadsSavedTimingsBesideTheAudio() throws {
+        let room = FileManager.default.temporaryDirectory.appendingPathComponent("BackendEventTests-\(UUID().uuidString)")
+        let dir = room.appendingPathComponent("run/song1")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: room) }
+        let audio = dir.appendingPathComponent("audio.flac")
+        try Data("x".utf8).write(to: audio)
+        let result: [String: Any] = [
+            "audio_seconds": 271.36, "ode_steps": 32, "model": "goldhub/YuE2-RS-FTW-4.6B_v2",
+            "timing": ["semantic": ["seconds": 281.01], "nar_seconds": 664.06, "vae_seconds": 241.11],
+        ]
+        try JSONSerialization.data(withJSONObject: result).write(to: dir.appendingPathComponent("result.json"))
+
+        let backend = Backend()
+        backend.apply(.started(output: room.appendingPathComponent("run").path, title: "",
+                               songs: [WorkerEvent.QueuedSong(path: audio.path, index: 1, seed: 1, priority: 1)]))
+        backend.apply(.song(path: audio.path, index: 1, score: "", seconds: 271.36, seed: 1,
+                            truncated: false, quality: "full", engine: "mlx", title: ""))
+        let song = backend.songs[0]
+        XCTAssertEqual(song.status, .ready)
+        XCTAssertEqual(song.steps, 32)
+        XCTAssertEqual(song.tokenSeconds, 281.01, accuracy: 0.001)
+        XCTAssertEqual(song.synthSeconds, 664.06, accuracy: 0.001)
+        XCTAssertEqual(song.decodeSeconds, 241.11, accuracy: 0.001)
+        XCTAssertEqual(song.model, "goldhub/YuE2-RS-FTW-4.6B_v2")
+        XCTAssertEqual(song.quality, "full")
+    }
+
     func testCancellingOneOfTwoSongsStillAnnouncesTheOther() {
         let backend = Backend()
         let secondPath = "/tmp/yue-run/song2/audio.flac"

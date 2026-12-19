@@ -191,3 +191,78 @@ def test_rerender_without_a_model_is_reported(tmp_path, capsys):
     events = [e for e in _events(capsys) if e.get("event") == "rerender"]
     assert events and events[-1]["stage"] == "failed"
     assert events[-1]["message"] == "No model chosen"
+
+
+def test_set_state_emits_the_waiting_flag(capsys):
+    worker = _worker()
+    song = type("S", (), {"path": "/run/song1/audio.flac", "priority": 2, "state": None})()
+    worker.Song.set_state(song, worker.SYNTH_WAIT, "waiting")
+    events = _events(capsys)
+    assert events[0]["event"] == "stage" and events[0]["stage"] == "synth"
+    assert events[1]["event"] == "waiting" and events[1]["waiting"] is True
+
+    worker.Song.set_state(song, worker.SYNTHING, "preparing")
+    events = _events(capsys)
+    assert events[0]["event"] == "stage" and events[0]["stage"] == "synth"
+    assert events[1]["event"] == "waiting" and events[1]["waiting"] is False
+
+
+def test_reorder_moves_only_waiting_songs_among_their_slots(capsys):
+    import threading
+    worker = _worker()
+    sched = worker.Scheduler()
+    sched.tick = lambda: None
+
+    def fake(path, state, priority):
+        return type("S", (), {"path": path, "state": state, "priority": priority,
+                              "cancel": threading.Event()})()
+
+    running = fake("/run/song1/audio.flac", worker.SYNTHING, 1)
+    waiting_a = fake("/run/song2/audio.flac", worker.SYNTH_WAIT, 2)
+    waiting_b = fake("/run/song3/audio.flac", worker.RENDER_WAIT, 3)
+    waiting_c = fake("/run/song4/audio.flac", worker.QUEUED, 4)
+    sched.songs = [running, waiting_a, waiting_b, waiting_c]
+
+    sched.reorder(["/run/song3/audio.flac", "/run/song2/audio.flac"])
+    assert (running.priority, waiting_b.priority, waiting_a.priority, waiting_c.priority) == (1, 2, 3, 4)
+    event = next(e for e in _events(capsys) if e.get("event") == "reordered")
+    assert [(s["path"], s["priority"]) for s in event["songs"]] == [
+        ("/run/song3/audio.flac", 2), ("/run/song2/audio.flac", 3), ("/run/song4/audio.flac", 4)]
+
+
+def test_schedule_starts_nothing_while_paused():
+    import threading
+    worker = _worker()
+    sched = worker.Scheduler()
+    sched.songs = [type("S", (), {"path": "/a", "state": worker.QUEUED, "priority": 1,
+                                  "cancel": threading.Event(),
+                                  "mode": "full", "needs_plan": True, "abc_sampling": None,
+                                  "semantic_sampling": None, "request": type("R", (), {"cfg_scale": None})(),
+                                  "model": None})()]
+    worker.PAUSED.set()
+    try:
+        assert sched.schedule() == []
+    finally:
+        worker.PAUSED.clear()
+
+
+def test_pause_holds_a_stage_until_resumed_or_cancelled():
+    import threading
+    import time
+    worker = _worker()
+    worker.PAUSED.set()
+    try:
+        worker.wait_if_paused(lambda: True)          # a cancelled song does not stay held
+
+        resumed = threading.Event()
+
+        def unpause():
+            time.sleep(0.05)
+            worker.PAUSED.clear()
+            resumed.set()
+
+        threading.Thread(target=unpause, daemon=True).start()
+        worker.wait_if_paused(lambda: False)
+        assert resumed.is_set()
+    finally:
+        worker.PAUSED.clear()

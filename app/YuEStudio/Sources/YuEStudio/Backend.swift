@@ -12,6 +12,7 @@ final class Backend: ObservableObject {
     let log = LogStore()
     @Published var songs: [Song] = []
     @Published var busy = false                  // anything queued or in a stage
+    @Published var queuePaused = false           // worker is holding running songs / new stages
     @Published var connected = false
     @Published var runtime: WorkerRuntime?       // nil until the worker reports ready
     @Published var remoteStatus = ""             // what the worker says about the iPhone
@@ -70,14 +71,14 @@ final class Backend: ObservableObject {
         p.terminationHandler = { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                self.connected = false; self.process = nil; self.runtime = nil; self.flushPendingLog(); self.append("Worker exited"); self.flushPendingLog(); self.rescan()
+                self.connected = false; self.queuePaused = false; self.process = nil; self.runtime = nil; self.flushPendingLog(); self.append("Worker exited"); self.flushPendingLog(); self.rescan()
                 if self.transcribe == .transcribing { self.transcribe = .failed("the worker exited", code: "worker") }
             }
         }
         do {
             try p.run()
             process = p; stdin = inPipe.fileHandleForWriting
-            runtime = nil
+            runtime = nil; queuePaused = false
             append("Worker started: \(p.executableURL!.path)")
         } catch {
             append("Could not start worker: \(error.localizedDescription)")
@@ -115,12 +116,18 @@ final class Backend: ObservableObject {
             let run = URL(fileURLWithPath: output).lastPathComponent
             for entry in entries {
                 if let i = songs.firstIndex(where: { $0.path == entry.path }) {
-                    songs[i].status = .queued; songs[i].detail = "queued"; songs[i].fraction = nil; songs[i].priority = entry.priority
+                    songs[i].status = .queued; songs[i].detail = "queued"; songs[i].fraction = nil; songs[i].gflops = nil
+                    songs[i].priority = entry.priority; songs[i].waiting = true; songs[i].stageStartedAt = Date()
+                    if entry.steps > 0 { songs[i].steps = entry.steps }
+                    if !entry.quality.isEmpty { songs[i].quality = entry.quality }
                     if !title.isEmpty { songs[i].title = title }
                 } else {
                     songs.append(Song(run: run, index: entry.index, path: entry.path, score: "", seconds: 0,
-                                      seed: entry.seed, truncated: false, status: .queued, detail: "queued",
-                                      priority: entry.priority, title: title))
+                                      seed: entry.seed, truncated: false, status: .queued,
+                                      quality: entry.quality.isEmpty ? "full" : entry.quality,
+                                      steps: entry.steps, detail: "queued",
+                                      priority: entry.priority, title: title,
+                                      waiting: true, stageStartedAt: Date()))
                 }
             }
             sortSongs(); updateBusy()
@@ -139,10 +146,29 @@ final class Backend: ObservableObject {
                 break
             }
             guard let status = stages[stage] else { break }
-            if status != songs[i].status { songs[i].fraction = nil; songs[i].gflops = nil }    // a new stage starts from zero
+            if status != songs[i].status {
+                songs[i].fraction = nil; songs[i].gflops = nil    // a new stage starts from zero
+                songs[i].stageStartedAt = status == .ready || status == .failed ? nil : Date()
+            }
             songs[i].status = status
             songs[i].detail = status == .ready ? "" : detail
+            if status == .ready || status == .failed { songs[i].waiting = false }
             updateBusy()
+
+        case .waiting(let path, let waiting):
+            guard let i = songs.firstIndex(where: { $0.path == path }) else { break }
+            if songs[i].waiting != waiting {
+                songs[i].waiting = waiting
+                songs[i].stageStartedAt = waiting ? nil : Date()
+            }
+
+        case .reordered(let entries):
+            for entry in entries {
+                if let i = songs.firstIndex(where: { $0.path == entry.path }) { songs[i].priority = entry.priority }
+            }
+
+        case .paused(let paused):
+            queuePaused = paused
 
         case .progress(let path, let fraction, let detail, let gflops):
             guard let i = songs.firstIndex(where: { $0.path == path }) else { break }
@@ -151,10 +177,16 @@ final class Backend: ObservableObject {
             songs[i].gflops = gflops              // absent = no rate to show (e.g. a finished row)
 
         case .song(let path, let index, let score, let seconds, let seed, let truncated, let quality, let engine, let title):
-            let song = Song(run: URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent().lastPathComponent,
+            var song = Song(run: URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent().lastPathComponent,
                             index: index, path: path, score: score, seconds: seconds, seed: seed,
                             truncated: truncated, status: .ready, quality: quality,
                             engine: engine, title: title)
+            let saved = Song.timing(in: song.directory, quality: quality)
+            song.steps = saved.steps
+            song.tokenSeconds = saved.tokenSeconds
+            song.synthSeconds = saved.synthSeconds
+            song.decodeSeconds = saved.decodeSeconds
+            song.model = saved.model
             if let i = songs.firstIndex(where: { $0.path == path }) { songs[i] = song } else { songs.append(song) }
             sortSongs(); updateBusy()
 
@@ -162,6 +194,8 @@ final class Backend: ObservableObject {
             if let i = songs.firstIndex(where: { $0.path == path }) {
                 songs[i].status = .failed
                 songs[i].detail = message
+                songs[i].waiting = false
+                songs[i].stageStartedAt = nil
             }
             updateBusy()
 
@@ -303,7 +337,17 @@ final class Backend: ObservableObject {
                 && FileManager.default.fileExists(atPath: URL(fileURLWithPath: $0.path).deletingLastPathComponent().path)
         }.map { (disk: Song) -> Song in
             // A ready song we already know keeps its in-memory copy (score text etc.); stalled ones come from disk.
-            if let k = known[disk.path], k.status == .ready, disk.status == .ready { return k }
+            if let k = known[disk.path], k.status == .ready, disk.status == .ready {
+                var merged = k
+                if merged.seconds <= 0 { merged.seconds = disk.seconds }
+                if disk.steps > 0 { merged.steps = disk.steps }
+                if disk.tokenSeconds > 0 { merged.tokenSeconds = disk.tokenSeconds }
+                if disk.synthSeconds > 0 { merged.synthSeconds = disk.synthSeconds }
+                if disk.decodeSeconds > 0 { merged.decodeSeconds = disk.decodeSeconds }
+                if !disk.model.isEmpty { merged.model = disk.model }
+                merged.waiting = false; merged.stageStartedAt = nil
+                return merged
+            }
             return disk
         } + kept
         sortSongs(); updateBusy()
@@ -343,6 +387,38 @@ final class Backend: ObservableObject {
     func cancel(_ song: Song) {
         cancelledPaths.insert(song.path)
         send(["cmd": "cancel", "path": song.path])
+    }
+
+    /// Hold running songs at the next token, solver step or decoder tile; new stages wait too.
+    func pauseQueue() {
+        guard connected else { return }
+        send(["cmd": "pause"])
+    }
+    func resumeQueue() {
+        guard connected else { return }
+        send(["cmd": "resume"])
+    }
+    func toggleQueuePause() { queuePaused ? resumeQueue() : pauseQueue() }
+
+    /// Change the order of the worker's waiting songs. Running work keeps its place.
+    func reorderQueue(_ paths: [String]) {
+        guard connected else { return }
+        send(["cmd": "reorder", "paths": paths])
+    }
+
+    /// Move one waiting song up or down among the songs waiting for a resource.
+    func moveWaitingSong(_ path: String, up: Bool) {
+        guard connected else { return }
+        let waiting = QueueOrder.waiting(songs)
+        let paths = waiting.map(\.path)
+        guard let next = QueueOrder.moving(path, up: up, in: paths) else { return }
+        // Apply the new slots locally first so rapid clicks build on the latest order; the
+        // worker's "reordered" event confirms the same priority numbers.
+        let slots = waiting.map(\.priority).sorted()
+        for (songPath, priority) in zip(next, slots) {
+            if let i = songs.firstIndex(where: { $0.path == songPath }) { songs[i].priority = priority }
+        }
+        reorderQueue(next)
     }
 
     /// Move a settled song's whole folder to the Trash and remove its row. Returns an error
@@ -424,6 +500,7 @@ final class Backend: ObservableObject {
     func cancelTranscription() { send(["cmd": "transcribe_cancel", "id": transcribeID]) }
     func stop() {
         if songs.contains(where: \.inFlight) { suppressFinishUntilIdle = true }
+        queuePaused = false
         send(["cmd": "stop"]); append("Stop sent")
     }
     func restart() {
@@ -433,6 +510,7 @@ final class Backend: ObservableObject {
         process = nil
         stdin = nil
         connected = false
+        queuePaused = false
         runtime = nil
         busy = false
         start()

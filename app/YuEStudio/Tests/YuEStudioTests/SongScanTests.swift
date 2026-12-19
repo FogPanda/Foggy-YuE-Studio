@@ -69,4 +69,29 @@ final class SongScanTests: XCTestCase {
         XCTAssertEqual(songs.count, 1)
         XCTAssertTrue(songs[0].truncated)
     }
+
+    func testScanKeepsSavedStageTimingsForEstimates() throws {
+        let dir = root.appendingPathComponent("run/song1")
+        try write("", to: dir.appendingPathComponent("audio.flac"))
+        try write(#"{"audio_seconds": 271.36, "ode_steps": 32, "quality": "full", "model": "m4.6", "timing": {"semantic": {"seconds": 281.01}, "nar_seconds": 664.06, "vae_seconds": 241.11}}"#,
+                  to: dir.appendingPathComponent("result.json"))
+        let songs = Song.scan(root)
+        XCTAssertEqual(songs.count, 1)
+        XCTAssertEqual(songs[0].steps, 32)
+        XCTAssertEqual(songs[0].tokenSeconds, 281.01, accuracy: 0.001)
+        XCTAssertEqual(songs[0].synthSeconds, 664.06, accuracy: 0.001)
+        XCTAssertEqual(songs[0].decodeSeconds, 241.11, accuracy: 0.001)
+        XCTAssertEqual(songs[0].model, "m4.6")
+
+        let tokenOnly = root.appendingPathComponent("run/song2")
+        try write("", to: tokenOnly.appendingPathComponent("semantic.npy"))
+        try write("{}", to: tokenOnly.appendingPathComponent("plan_manifest.json"))
+        try write(#"{"frames": 500.0, "steps": 8, "quality": "draft", "timing": {"seconds": 90.5}}"#,
+                  to: tokenOnly.appendingPathComponent("tokens.json"))
+        let all = Song.scan(root).sorted { $0.index < $1.index }
+        XCTAssertEqual(all[1].status, .stalled)
+        XCTAssertEqual(all[1].steps, 8)
+        XCTAssertEqual(all[1].tokenSeconds, 90.5, accuracy: 0.001)
+        XCTAssertEqual(all[1].synthSeconds, 0)
+    }
 }

@@ -43,6 +43,14 @@ documentation, see [tonywestonuk/YuE-Studio](https://github.com/tonywestonuk/YuE
 - **Export helpers.** Copy a song's saved lyrics, export them as a plain text file, or export a
   song package folder containing the audio, saved lyrics, ABC score and a small details file.
   Existing folders are never overwritten.
+- **Queue manager and time left.** Open the queue from the action bar to see every waiting and
+  running song with its progress and a rough "about 12 min" estimate from this Mac's finished
+  timings, move waiting songs earlier or later, pause/resume the queue at a safe step, or cancel
+  one song without stopping the rest.
+- **Lyrics follow view.** With a finished song loaded in the transport bar, press Follow lyrics
+  for large lines that follow playback by the clock. Timing uses line length and the playback
+  clock, not audio analysis, so glitches or chopped vocals cannot throw it off; a manual offset
+  and click-to-seek line it up with the singing.
 
 ## The app
 

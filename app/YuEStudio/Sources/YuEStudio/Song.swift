@@ -13,12 +13,19 @@ struct Song: Identifiable, Equatable {
     var truncated: Bool
     var status: Status
     var quality = "full"                         // "draft" (8-step MLX preview) or "full" (32 steps)
+    var steps = 0                                // solver steps this song was queued with, when known
     var detail = ""                              // what the current stage is doing, or the failure
     var fraction: Double? = nil                  // stage progress, when known
     var gflops: Double? = nil                    // rough throughput of the current stage, GFLOP/s
     var engine = ""                              // synthesis engine (ane / mlx / torch)
     var priority = 0                             // scheduling order (1 = first added); 0 = unknown
     var title = ""                               // the run's title, if the user gave one
+    var waiting = false                          // in-flight and waiting for a free resource (not running)
+    var stageStartedAt: Date? = nil              // when the current stage began (not persisted)
+    var tokenSeconds = 0.0                       // saved token generation time, from result/tokens
+    var synthSeconds = 0.0                       // saved synthesis (NAR) time
+    var decodeSeconds = 0.0                      // saved decoder (VAE) time
+    var model = ""                               // model that rendered this song, when saved
     var directory: URL { URL(fileURLWithPath: path).deletingLastPathComponent() }
     var inFlight: Bool { [.queued, .planning, .tokens, .synth, .decode].contains(status) }
     var runLabel: String {
@@ -76,6 +83,31 @@ struct Song: Identifiable, Equatable {
     var hasRequest: Bool { FileManager.default.fileExists(atPath: directory.appendingPathComponent("request.json").path) }
     var hasLatent: Bool { FileManager.default.fileExists(atPath: directory.appendingPathComponent("latent.npy").path) }
 
+    /// Saved timing numbers for a finished or tokenized song, read from its result/tokens files.
+    static func timing(in directory: URL, quality: String = "full") -> SongTiming {
+        let read = { (name: String) -> [String: Any]? in
+            (try? JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent(name)))) as? [String: Any]
+        }
+        return timing(result: read("result.json"), tokens: read("tokens.json"), quality: quality)
+    }
+
+    static func timing(result: [String: Any]?, tokens: [String: Any]?, quality: String) -> SongTiming {
+        var t = SongTiming()
+        t.model = (result?["model"] as? String) ?? (tokens?["model"] as? String) ?? ""
+        t.steps = (result?["ode_steps"] as? Int) ?? (tokens?["steps"] as? Int) ?? (quality == "draft" ? 8 : 32)
+        if let timing = result?["timing"] as? [String: Any] {
+            if let semantic = timing["semantic"] as? [String: Any] {
+                t.tokenSeconds = semantic["seconds"] as? Double ?? 0
+            }
+            t.synthSeconds = timing["nar_seconds"] as? Double ?? 0
+            t.decodeSeconds = timing["vae_seconds"] as? Double ?? 0
+        }
+        if t.tokenSeconds == 0, let timing = tokens?["timing"] as? [String: Any] {
+            t.tokenSeconds = timing["seconds"] as? Double ?? 0
+        }
+        return t
+    }
+
     /// Songs on disk under the output folder: <run>/song<N>/ with audio.flac (ready) or only saved
     /// tokens (stalled: can be synthesized later) plus their sidecar files.
     nonisolated static func scan(_ root: URL) -> [Song] {
@@ -92,15 +124,31 @@ struct Song: Identifiable, Equatable {
                 let json = { (name: String) -> [String: Any]? in (try? JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent(name)))) as? [String: Any] }
                 let request = json("request.json"), result = hasAudio ? json("result.json") : nil, tokens = json("tokens.json")
                 let truncated = (result?["truncated"] as? [String: Bool])?.values.contains(true) ?? (tokens?["truncated"] as? Bool ?? false)
-                songs.append(Song(run: run.lastPathComponent, index: Int(dir.lastPathComponent.dropFirst(4)) ?? 0, path: audio.path,
-                                  score: (try? String(contentsOf: dir.appendingPathComponent("score.abc"), encoding: .utf8)) ?? "",
-                                  seconds: result?["audio_seconds"] as? Double ?? ((tokens?["frames"] as? Double ?? 0) / 25),
-                                  seed: request?["seed"] as? Int ?? 0, truncated: truncated, status: hasAudio ? .ready : .stalled,
-                                  quality: result?["quality"] as? String ?? "full",
-                                  detail: hasAudio ? "" : "tokens saved · not synthesized yet",
-                                  title: (result?["title"] as? String) ?? (tokens?["title"] as? String) ?? ""))
+                let quality = result?["quality"] as? String ?? tokens?["quality"] as? String ?? "full"
+                let saved = timing(result: result, tokens: tokens, quality: quality)
+                var song = Song(run: run.lastPathComponent, index: Int(dir.lastPathComponent.dropFirst(4)) ?? 0, path: audio.path,
+                                score: (try? String(contentsOf: dir.appendingPathComponent("score.abc"), encoding: .utf8)) ?? "",
+                                seconds: result?["audio_seconds"] as? Double ?? ((tokens?["frames"] as? Double ?? 0) / 25),
+                                seed: request?["seed"] as? Int ?? 0, truncated: truncated, status: hasAudio ? .ready : .stalled,
+                                quality: quality, detail: hasAudio ? "" : "tokens saved · not synthesized yet",
+                                title: (result?["title"] as? String) ?? (tokens?["title"] as? String) ?? "")
+                song.steps = saved.steps
+                song.tokenSeconds = saved.tokenSeconds
+                song.synthSeconds = hasAudio ? saved.synthSeconds : 0
+                song.decodeSeconds = hasAudio ? saved.decodeSeconds : 0
+                song.model = saved.model
+                songs.append(song)
             }
         }
         return songs
     }
+}
+
+/// The compact timing numbers read from a finished song's result/tokens files.
+struct SongTiming: Equatable {
+    var steps = 0
+    var tokenSeconds = 0.0
+    var synthSeconds = 0.0
+    var decodeSeconds = 0.0
+    var model = ""
 }

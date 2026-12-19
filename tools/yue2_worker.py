@@ -21,14 +21,19 @@ Requests: {"cmd": "generate", "style", "lyrics", "cot": "full|melody|off", "seed
                                                      its 2.8 GB unmapped. title: names the run folder and is stored with each song)
           {"cmd": "render", "path": song directory or its audio.flac, "quality": "full|draft", "engines": "gpu|gpu+ane"}
           {"cmd": "cancel", "path"}   {"cmd": "stop"}   {"cmd": "ping"}   {"cmd": "quit"}
+          {"cmd": "pause"}   {"cmd": "resume"}   {"cmd": "reorder", "paths": [audio path, ...]}
+          (pause holds songs at the next token, solver step or decoder tile; reorder moves waiting songs only)
           {"cmd": "transcribe", "id", "audio", "task": "melody-full|melody-vocal", "offline": bool}
           {"cmd": "transcribe_cancel", "id"}
           {"cmd": "bakeoff", "path": song directory or its audio.flac}   (decode its saved sketch with every local decoder)
           {"cmd": "rerender_model", "path": song directory or audio.flac, "model": repo id or path, "engines": "gpu|gpu+ane"}
 Events:   {"event": "ready"}   {"event": "log", "message"}   {"event": "pong"}   {"event": "error", "message"}
-          {"event": "started", "job", "output", "songs": [{"index", "seed", "path", "priority"}]}
+          {"event": "started", "job", "output", "songs": [{"index", "seed", "path", "priority", "steps"}]}
           {"event": "stage", "path", "priority", "stage": "queued|planning|tokens|synth|decode|ready|failed|cancelled",
            "detail", "engine"}
+          {"event": "waiting", "path", "waiting": bool}
+          {"event": "reordered", "songs": [{"path", "priority"}]}
+          {"event": "paused", "paused": bool}
           {"event": "progress", "path", "fraction": 0-1, "detail", "gflops": rate}
           {"event": "song", "index", "path", "score", "seconds", "seed", "truncated", "quality", "steps", "engine"}
           {"event": "failed", "path", "message"}   {"event": "idle"}   (every song finished or was cancelled)
@@ -401,6 +406,7 @@ class Song:
     def set_state(self, state, detail="", **extra):
         self.state = state
         emit(event="stage", path=self.path, priority=self.priority, stage=UI_STAGE[state], detail=detail, **extra)
+        emit(event="waiting", path=self.path, waiting=state in (QUEUED, SYNTH_WAIT, RENDER_WAIT))
 
     def progress(self, fraction, detail="", gflops=None):
         extra = {} if gflops is None else {"gflops": round(gflops, 1)}
@@ -493,6 +499,8 @@ class Scheduler:
     # -- the policy ------------------------------------------------------------
     def schedule(self):
         """Decide what starts now. Returns the worker functions to run in threads."""
+        if PAUSED.is_set():
+            return []
         live = sorted(self.songs, key=lambda s: s.priority)
         def first(state, ok=lambda s: True):
             return next((s for s in live if s.state == state and not s.cancel.is_set() and ok(s)), None)
@@ -562,12 +570,41 @@ class Scheduler:
         song's prefill are on the GPU: MLX's long kernels would starve them)."""
         return self.token_batch is not None or self.render is not None or self.ane_prefill
 
+    def reorder(self, paths):
+        """Change the order of waiting songs, keeping their existing priority slots so the
+        relationship with already running work is unchanged."""
+        updated = []
+        with self.cv:
+            waiting = sorted((s for s in self.songs
+                              if s.state in (QUEUED, SYNTH_WAIT, RENDER_WAIT) and not s.cancel.is_set()),
+                             key=lambda s: s.priority)
+            if len(waiting) > 1:
+                by_path = {s.path: s for s in waiting}
+                ordered = [by_path[p] for p in paths if p in by_path]
+                ordered += [s for s in waiting if s not in ordered]
+                slots = sorted(s.priority for s in waiting)
+                for s, priority in zip(ordered, slots):
+                    s.priority = priority
+                updated = [{"path": s.path, "priority": s.priority} for s in ordered]
+        if updated:
+            emit(event="reordered", songs=updated)
+        self.tick()
+
     def summary(self):
         with self.cv:
             return {"queued": sum(s.state == QUEUED for s in self.songs), "live": len(self.songs)}
 
 
 SCHED = Scheduler()
+PAUSED = threading.Event()
+
+
+def wait_if_paused(cancel=None):
+    """Hold a running song at a safe boundary while the queue is paused."""
+    while PAUSED.is_set():
+        if cancel is not None and cancel():
+            return
+        time.sleep(0.1)
 
 
 # ── Workers (one thread each, started by the scheduler) ───────────────────────
@@ -635,6 +672,7 @@ def run_batch(batch):
             for r in rates:
                 r.add(0)
             def on_token(row, _phase, token):
+                wait_if_paused(cancelled)
                 counts[row] += 1
                 if token == end or (phase == "semantic" and counts[row] >= songs[row].limit):
                     finished[row] = True
@@ -733,6 +771,7 @@ def synth_common(song, model, pipe):
     per_step = 2 * flops_per_pass(model.config, S, P)               # midpoint solver: two passes per step
     rate, seen = Rate(), [0]
     def on_nar(done, total):
+        wait_if_paused(song.cancel.is_set)
         if seen[0] == 0:
             rate.last = time.perf_counter(); gflops = None            # the first step also carried the prefill/compile: skip it
         else:
@@ -1033,6 +1072,7 @@ def run_render(song):
         rate, seen = Rate(), [0]
         rate.add(0)
         def on_tile(done, total):
+            wait_if_paused(song.cancel.is_set)
             gflops = rate.add((done - seen[0]) * pipe.vae_core_frames * VAE_GFLOP_PER_FRAME * 1e9); seen[0] = done
             song.progress(done / max(total, 1), f"decoding tile {done}/{total}", gflops)
             if song.cancel.is_set():
@@ -1159,7 +1199,8 @@ def submit_generate(req):
         songs.append(Song(stamp, i + 1, seed, request, out_root / f"song{i + 1}", quality, steps, limit,
                           instrumental, allow_ane, title, abc_sampling=abc_sampling, semantic_sampling=semantic_sampling))
     emit(event="started", job=stamp, output=str(out_root), title=title,
-         songs=[{"index": s.index, "seed": s.seed, "path": s.path, "priority": s.priority} for s in songs])
+         songs=[{"index": s.index, "seed": s.seed, "path": s.path, "priority": s.priority,
+                 "steps": s.steps, "quality": s.quality} for s in songs])
     log(f"Queued {stamp}: {n} song(s), {quality} quality ({steps} steps, {'GPU + Neural Engine' if allow_ane else 'GPU only'}), "
         f"seeds {seeds}, priorities {[s.priority for s in songs]}" + (", instrumental" if instrumental else ""))
     SCHED.submit(songs)
@@ -1197,7 +1238,8 @@ def submit_render(req):
     song.decide_engine()
     song.state = SYNTH_WAIT
     emit(event="started", job=directory.parent.name, output=str(directory.parent), title=song.title,
-         songs=[{"index": index, "seed": song.seed, "path": song.path, "priority": song.priority}])
+         songs=[{"index": index, "seed": song.seed, "path": song.path, "priority": song.priority,
+                 "steps": song.steps, "quality": song.quality}])
     log(f"Queued {song.label} for {quality} synthesis ({song.steps} steps, {'GPU + Neural Engine' if allow_ane else 'GPU only'}, "
         f"priority {song.priority}): about {len(codec) / 25:.0f} s of audio")
     SCHED.submit([song])
@@ -1307,7 +1349,8 @@ def run_rerender(req):
         song.model = model_id
         song.rerender_of = str(directory)
         emit(event="started", job=stamp, output=str(out_root), title=display_title,
-             songs=[{"index": 1, "seed": song.seed, "path": song.path, "priority": song.priority}])
+             songs=[{"index": 1, "seed": song.seed, "path": song.path, "priority": song.priority,
+                     "steps": song.steps, "quality": song.quality}])
         emit(event="rerender", path=song_path, stage="started", detail=display_title, output=str(out_root), model=model_id)
         log(f"Re-rendering {directory.parent.name}/{directory.name} with {model_id} at the same seed "
             f"{song.seed} ({quality} quality, {song.steps} steps, {'GPU + Neural Engine' if allow_ane else 'GPU only'})")
@@ -1515,9 +1558,16 @@ def main():
         if cmd == "ping":
             emit(event="pong")
         elif cmd == "quit":
-            SCHED.stop(); break
+            PAUSED.clear(); SCHED.stop(); break
         elif cmd == "stop":
-            SCHED.stop()
+            PAUSED.clear(); emit(event="paused", paused=False); SCHED.stop()
+        elif cmd == "pause":
+            PAUSED.set(); emit(event="paused", paused=True)
+        elif cmd == "resume":
+            PAUSED.clear(); emit(event="paused", paused=False); SCHED.tick()
+        elif cmd == "reorder":
+            paths = req.get("paths")
+            SCHED.reorder(paths if isinstance(paths, list) else [])
         elif cmd == "cancel":
             song = SCHED.find(str(Path(req.get("path", ""))))
             if song is None:

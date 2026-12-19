@@ -1103,7 +1103,7 @@ private struct SongRow: View {
 }
 
 /// Small capsule label used for draft / truncated markers.
-private struct Tag: View {
+struct Tag: View {
     let text: String
     let color: Color
     init(_ text: String, color: Color) { self.text = text; self.color = color }
@@ -1255,6 +1255,7 @@ private struct ActionBar: View {
     @ObservedObject var backend: Backend
     var naming: Bool
     let onGenerate: () -> Void
+    @State private var showQueue = false
 
     private var active: [Song] { backend.songs.filter { $0.inFlight } }
     /// The song actually working, preferring a running stage over queued ones.
@@ -1262,16 +1263,22 @@ private struct ActionBar: View {
         backend.songs.first { $0.inFlight && $0.status != .queued } ?? backend.songs.first { $0.inFlight }
     }
 
-    private var summary: String {
+    private func summary(_ estimate: RenderETA.Estimate) -> String {
         if !backend.connected { return "Worker not connected" }
+        if backend.queuePaused && active.isEmpty { return "Queue paused" }
         if let song = current {
             let pending = active.count
-            return song.statusLine + (pending > 1 ? " · \(pending) songs" : "")
+            var text = song.statusLine + (pending > 1 ? " · \(pending) songs" : "")
+            if backend.queuePaused { text += " · paused" }
+            if estimate.totalSeconds > 30 { text += " · \(RenderETA.label(estimate.totalSeconds)) left" }
+            return text
         }
         return "Ready"
     }
 
     var body: some View {
+        let estimate = RenderETA.estimate(songs: backend.songs)
+        let summary = summary(estimate)
         VStack(spacing: 0) {
             Divider()
             HStack(spacing: 10) {
@@ -1288,8 +1295,23 @@ private struct ActionBar: View {
                         .help("Progress of the current stage for the song that is working now.")
                 }
                 Spacer(minLength: 8)
+                if !active.isEmpty || backend.queuePaused {
+                    Button { backend.toggleQueuePause() } label: {
+                        Image(systemName: backend.queuePaused ? "play.circle" : "pause.circle")
+                    }
+                    .disabled(!backend.connected)
+                    .help(backend.queuePaused ? "Resume the held queue." : "Pause the queue at the next safe step. Running songs hold between tokens, solver steps or decoder tiles.")
+                    .accessibilityLabel(backend.queuePaused ? "Resume queue" : "Pause queue")
+                }
+                if !active.isEmpty {
+                    Button { showQueue = true } label: {
+                        Label("\(active.count)", systemImage: "list.bullet")
+                    }
+                    .help("Open the queue: reorder waiting songs, see estimates, cancel one song, pause or resume.")
+                    .accessibilityLabel("Open queue, \(active.count) songs")
+                }
                 Button("Stop all") { backend.stop() }
-                    .disabled(!backend.busy)
+                    .disabled(!backend.busy && !backend.queuePaused)
                     .help("Cancel the current song and clear the queue")
                 Button(action: onGenerate) {
                     Label(naming ? "Choosing a title…" : backend.busy ? "Add to queue" : "Generate",
@@ -1305,6 +1327,7 @@ private struct ActionBar: View {
             .padding(.vertical, 10)
             .background(.bar)
         }
+        .sheet(isPresented: $showQueue) { QueueSheet(backend: backend) }
     }
 }
 private struct SamplingRow: View {

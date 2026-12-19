@@ -3,6 +3,13 @@ import SwiftUI
 /// Transport bar for the loaded song: back to start, skip, play/pause, scrub with times.
 struct TransportBar: View {
     @ObservedObject var players: Players
+    @State private var showLyrics = false
+
+    private var hasLyrics: Bool {
+        guard let song = players.current, song.status == .ready else { return false }
+        return !SongExport.lyrics(for: song).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         let song = players.current
         let loaded = song != nil
@@ -36,6 +43,17 @@ struct TransportBar: View {
                        })
                     .help("Drag to move through the song. The time on the left is where you are; the time on the right is the total length.")
                 Text(clock(players.duration)).monospacedDigit().font(.caption)
+                Button {
+                    showLyrics = true
+                } label: {
+                    Label("Follow lyrics", systemImage: "text.quote")
+                        .labelStyle(.iconOnly)
+                }
+                .disabled(!hasLyrics)
+                .help(hasLyrics
+                      ? "Open the lyrics follow view: large lines that follow playback by the clock, with a manual offset."
+                      : "Load a finished song with saved lyrics to follow them here.")
+                .accessibilityLabel("Follow lyrics")
                 Text(song.map { $0.rowName + ($0.quality == "draft" ? " · draft" : "") + (players.setlistName.map { " · \($0)" } ?? "") } ?? "Press a song's play button to load it")
                     .font(.caption).foregroundStyle(loaded ? .primary : .secondary).lineLimit(1).truncationMode(.middle).frame(maxWidth: 260, alignment: .trailing)
                     .help("The song loaded in the player. Press a song's play button in the list to load it.")
@@ -45,6 +63,11 @@ struct TransportBar: View {
             .disabled(!loaded)
             .padding(.horizontal, 14).padding(.vertical, 10)
             .background(.bar)
+            .sheet(isPresented: $showLyrics) {
+                if let song {
+                    LyricsFollowView(song: song, players: players)
+                }
+            }
     }
     private func clock(_ t: Double) -> String {
         let s = Int(t.rounded(.down)); return String(format: "%d:%02d", s / 60, s % 60)

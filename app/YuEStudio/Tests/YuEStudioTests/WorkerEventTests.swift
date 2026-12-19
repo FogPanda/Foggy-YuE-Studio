@@ -117,4 +117,23 @@ final class WorkerEventTests: XCTestCase {
         XCTAssertEqual(runtime.idleUnloadSeconds, 600)
         XCTAssertTrue(runtime.concurrent)
     }
+
+    func testStartedCarriesStepsAndQualityWhenPresent() {
+        let event = decode(#"{"event":"started","output":"/tmp/out/run","title":"","songs":[{"path":"/a","index":1,"seed":7,"priority":2,"steps":32,"quality":"full"}]}"#)
+        XCTAssertEqual(event, .started(output: "/tmp/out/run", title: "", songs: [
+            WorkerEvent.QueuedSong(path: "/a", index: 1, seed: 7, priority: 2, steps: 32, quality: "full"),
+        ]))
+    }
+
+    func testWaitingReorderedAndPausedDecode() {
+        XCTAssertEqual(decode(#"{"event":"waiting","path":"/a","waiting":true}"#),
+                       .waiting(path: "/a", waiting: true))
+        XCTAssertEqual(decode(#"{"event":"waiting","path":"/a"}"#),
+                       .waiting(path: "/a", waiting: false))
+        XCTAssertEqual(decode(#"{"event":"reordered","songs":[{"path":"/a","priority":3},{"path":"/b","priority":1}]}"#),
+                       .reordered(songs: [WorkerEvent.ReorderedSong(path: "/a", priority: 3),
+                                          WorkerEvent.ReorderedSong(path: "/b", priority: 1)]))
+        XCTAssertEqual(decode(#"{"event":"paused","paused":true}"#), .paused(true))
+        XCTAssertEqual(decode(#"{"event":"paused"}"#), .paused(false))
+    }
 }

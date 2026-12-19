@@ -25,6 +25,13 @@ enum WorkerEvent: Equatable {
         var index: Int
         var seed: Int
         var priority: Int
+        var steps: Int = 0
+        var quality: String = ""
+    }
+
+    struct ReorderedSong: Equatable {
+        var path: String
+        var priority: Int
     }
 
     struct Remote: Equatable {
@@ -72,6 +79,9 @@ enum WorkerEvent: Equatable {
     case log(String)
     case started(output: String, title: String, songs: [QueuedSong])
     case stage(path: String, stage: String, detail: String, engine: String?, priority: Int?)
+    case waiting(path: String, waiting: Bool)
+    case reordered(songs: [ReorderedSong])
+    case paused(Bool)
     case progress(path: String, fraction: Double?, detail: String?, gflops: Double?)
     case song(path: String, index: Int, score: String, seconds: Double, seed: Int,
               truncated: Bool, quality: String, engine: String, title: String)
@@ -113,7 +123,8 @@ enum WorkerEventDecoder {
         case "started":
             let songs = (object["songs"] as? [[String: Any]] ?? []).map {
                 WorkerEvent.QueuedSong(path: string($0, "path"), index: int($0, "index"),
-                           seed: int($0, "seed"), priority: int($0, "priority"))
+                           seed: int($0, "seed"), priority: int($0, "priority"),
+                           steps: int($0, "steps"), quality: string($0, "quality"))
             }
             return .started(output: string(object, "output"), title: string(object, "title"), songs: songs)
         case "stage":
@@ -121,6 +132,15 @@ enum WorkerEventDecoder {
                           detail: string(object, "detail"),
                           engine: object["engine"] as? String,
                           priority: object["priority"] as? Int)
+        case "waiting":
+            return .waiting(path: string(object, "path"), waiting: object["waiting"] as? Bool ?? false)
+        case "reordered":
+            let songs = (object["songs"] as? [[String: Any]] ?? []).map {
+                WorkerEvent.ReorderedSong(path: string($0, "path"), priority: int($0, "priority"))
+            }
+            return .reordered(songs: songs)
+        case "paused":
+            return .paused(object["paused"] as? Bool ?? false)
         case "progress":
             return .progress(path: string(object, "path"),
                              fraction: object["fraction"] as? Double,

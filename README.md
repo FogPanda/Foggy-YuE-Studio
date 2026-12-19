@@ -49,8 +49,9 @@ documentation, see [tonywestonuk/YuE-Studio](https://github.com/tonywestonuk/YuE
   one song without stopping the rest.
 - **Lyrics follow view.** With a finished song loaded in the transport bar, press Follow lyrics
   for large lines that follow playback by the clock. Timing uses line length and the playback
-  clock, not audio analysis, so glitches or chopped vocals cannot throw it off; a manual offset
-  and click-to-seek line it up with the singing.
+  clock, not audio analysis, so glitches or chopped vocals cannot throw it off; a manual offset,
+  click-to-seek and Sync from here line it up with the singing. The offset is remembered for each
+  song until you reset it.
 
 ## The app
 

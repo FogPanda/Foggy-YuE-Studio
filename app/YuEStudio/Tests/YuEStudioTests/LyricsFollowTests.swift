@@ -81,4 +81,81 @@ final class LyricsFollowTests: XCTestCase {
             XCTAssertLessThanOrEqual(line.end, 120.0001)
         }
     }
+
+    func testSyncMovesTheLineStartToTheCurrentClockAndClamps() {
+        // The highlighted line starts at 40 s; playback is already at 46 s, so it is 6 s ahead.
+        XCTAssertEqual(LyricsTimeline.syncedOffset(lineStart: 40, playbackTime: 46), -6, accuracy: 0.001)
+        XCTAssertEqual(LyricsTimeline.syncedOffset(lineStart: 70, playbackTime: 62), 8, accuracy: 0.001)
+        XCTAssertEqual(LyricsTimeline.syncedOffset(lineStart: 0, playbackTime: 500), -30, accuracy: 0.001)
+        XCTAssertEqual(LyricsTimeline.syncedOffset(lineStart: 500, playbackTime: 0), 30, accuracy: 0.001)
+    }
+}
+
+final class LyricOffsetStoreTests: XCTestCase {
+    private var url: URL!
+
+    override func setUpWithError() throws {
+        url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LyricOffsetStoreTests-\(UUID().uuidString)/lyric-offsets.json")
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+
+    func testMissingFileMeansZeroForEverySong() {
+        XCTAssertTrue(LyricOffsetStore.all(at: url).isEmpty)
+        XCTAssertEqual(LyricOffsetStore.offset(for: "/songs/a.flac", at: url), 0)
+    }
+
+    func testOffsetSurvivesAReopenAndIsKeyedBySongPath() {
+        LyricOffsetStore.setOffset(-4.5, for: "/songs/a.flac", at: url)
+        LyricOffsetStore.setOffset(2, for: "/songs/b.flac", at: url)
+        XCTAssertEqual(LyricOffsetStore.offset(for: "/songs/a.flac", at: url), -4.5, accuracy: 0.001)
+        XCTAssertEqual(LyricOffsetStore.offset(for: "/songs/b.flac", at: url), 2, accuracy: 0.001)
+        XCTAssertEqual(LyricOffsetStore.offset(for: "/songs/c.flac", at: url), 0)
+    }
+
+    func testNearZeroClearsTheEntryAndTheFileStaysReadable() {
+        LyricOffsetStore.setOffset(3, for: "/songs/a.flac", at: url)
+        LyricOffsetStore.setOffset(0.01, for: "/songs/a.flac", at: url)
+        XCTAssertEqual(LyricOffsetStore.offset(for: "/songs/a.flac", at: url), 0)
+        XCTAssertTrue(LyricOffsetStore.all(at: url).isEmpty)
+    }
+
+    func testOffsetsAreClampedToTheSliderRange() {
+        LyricOffsetStore.setOffset(400, for: "/songs/a.flac", at: url)
+        XCTAssertEqual(LyricOffsetStore.offset(for: "/songs/a.flac", at: url), 30, accuracy: 0.001)
+        LyricOffsetStore.setOffset(-400, for: "/songs/a.flac", at: url)
+        XCTAssertEqual(LyricOffsetStore.offset(for: "/songs/a.flac", at: url), -30, accuracy: 0.001)
+    }
+
+    func testEmptyPathsAndInvalidValuesAreIgnored() throws {
+        LyricOffsetStore.setOffset(5, for: "", at: url)
+        XCTAssertTrue(LyricOffsetStore.all(at: url).isEmpty)
+        XCTAssertEqual(LyricOffsetStore.offset(for: "", at: url), 0)
+
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let raw: [String: Any] = [
+            "/songs/good.flac": 6,
+            "/songs/zero.flac": 0.01,
+            "/songs/huge.flac": 900,
+            "/songs/text.flac": "not a number",
+            "": 2,
+        ]
+        try JSONSerialization.data(withJSONObject: raw).write(to: url)
+        let all = LyricOffsetStore.all(at: url)
+        XCTAssertEqual(all["/songs/good.flac"] ?? 0, 6, accuracy: 0.001)
+        XCTAssertEqual(all["/songs/huge.flac"] ?? 0, 30, accuracy: 0.001)
+        XCTAssertNil(all["/songs/zero.flac"])
+        XCTAssertNil(all["/songs/text.flac"])
+        XCTAssertNil(all[""])
+    }
+
+    func testUnreadableFileIsTreatedAsEmpty() throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: url)
+        XCTAssertTrue(LyricOffsetStore.all(at: url).isEmpty)
+        XCTAssertEqual(LyricOffsetStore.offset(for: "/songs/a.flac", at: url), 0)
+    }
 }

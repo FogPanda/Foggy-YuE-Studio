@@ -284,7 +284,7 @@ enum HelpGuide {
                 HelpEntry(name: "Time left estimate",
                           text: "The 'about … left' figure comes from the median timings of finished songs this Mac has already rendered, combined with the current stage's progress. It is a rough one-song-at-a-time estimate; overlapping GPU and Neural Engine work can finish sooner, and the first run before any history uses general defaults."),
                 HelpEntry(name: "Follow lyrics",
-                          text: "With a finished song loaded in the transport bar, press Follow lyrics to see its saved lyrics in large lines. Timing is estimated by the playback clock and line length, not by analysing the audio, so glitches or chopped vocals cannot throw it off. Use the offset slider if the highlight leads or lags the singing, and click any line to jump there."),
+                          text: "With a finished song loaded in the transport bar, press Follow lyrics to see its saved lyrics in large lines. Timing is estimated by the playback clock and line length, not by analysing the audio, so glitches or chopped vocals cannot throw it off. Use the offset slider if the highlight leads or lags the singing, click any line to jump there, or pause near the start of a line and press Sync from here to anchor it. The offset is remembered for that song until you reset it."),
                 HelpEntry(name: "Log panel",
                           text: "The worker's own messages. Copy all copies the log for troubleshooting; Clear only empties the panel.")
             ]

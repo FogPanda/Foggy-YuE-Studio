@@ -9,7 +9,7 @@ struct LyricsFollowView: View {
     let song: Song
     @ObservedObject var players: Players
     @Environment(\.dismiss) private var dismiss
-    @State private var offset = 0.0
+    @State private var offset: Double
 
     private let lines: [LyricTimedLine]
     private let duration: Double
@@ -17,6 +17,7 @@ struct LyricsFollowView: View {
     init(song: Song, players: Players) {
         self.song = song
         self._players = ObservedObject(wrappedValue: players)
+        self._offset = State(initialValue: LyricOffsetStore.offset(for: song.path))
         let length = max(song.seconds, 1)
         self.duration = length
         self.lines = LyricsTimeline.build(SongExport.lyrics(for: song), duration: length)
@@ -48,6 +49,9 @@ struct LyricsFollowView: View {
             controls
         }
         .frame(width: 680, height: 600)
+        .onChange(of: offset) { _, value in
+            LyricOffsetStore.setOffset(value, for: song.path)
+        }
     }
 
     private var header: some View {
@@ -145,25 +149,41 @@ struct LyricsFollowView: View {
                 } maximumValueLabel: {
                     Text("+").font(.caption)
                 }
-                .frame(width: 190)
+                .frame(width: 220)
                 .help("Shift the lyric timing to line up with the singing. Positive values show the lyrics later; if the highlight runs ahead of the singer, lower the offset.")
                 Button("+1 s") { offset = min(30, offset + 1) }
                     .help("Show lyrics one second later.")
                 Text(LyricsTimeline.offsetLabel(offset))
                     .font(.callout).monospacedDigit().frame(width: 64, alignment: .trailing)
-                Button("Reset") { offset = 0 }
-                    .disabled(abs(offset) < 0.05)
-                    .help("Set the offset back to zero.")
                 Spacer(minLength: 8)
                 Text("\(clock(playbackTime)) / \(clock(duration))")
                     .font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
-            Text("Positive offset means the highlight moves later. If the highlight is ahead of the singing, make the offset negative; if it lags behind, make it positive. Click any line to jump there.")
+            HStack(spacing: 10) {
+                Button("Sync from here") { syncFromHere() }
+                    .disabled(!isCurrentSong || activeLine == nil)
+                    .help("Make the highlighted line begin at the current playback time. Pause near the start of a line for the best result; the correction is remembered for this song.")
+                Button("Reset") { offset = 0 }
+                    .disabled(abs(offset) < 0.05)
+                    .help("Set the offset back to zero.")
+                if abs(offset) >= 0.05 {
+                    Text("Remembered for this song")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+            }
+            Text("Positive offset means the highlight moves later. If the highlight is ahead of the singing, make the offset negative; if it lags behind, make it positive. Sync from here anchors the highlighted line to the current playback time. Click any line to jump there.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
+    }
+
+    /// Anchor the line highlighted right now to the current playback position.
+    private func syncFromHere() {
+        guard isCurrentSong, let line = activeLine else { return }
+        offset = LyricsTimeline.syncedOffset(lineStart: line.start, playbackTime: playbackTime)
     }
 
     private func togglePlay() {

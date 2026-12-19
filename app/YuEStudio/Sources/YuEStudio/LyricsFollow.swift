@@ -101,9 +101,62 @@ enum LyricsTimeline {
         return String(format: "%+.1f s", offset)
     }
 
+    /// Offset that makes `lineStart` land on `playbackTime`, clamped to the slider's range.
+    ///
+    /// Used by "Sync from here": the line highlighted now begins at the current clock position.
+    static func syncedOffset(lineStart: Double, playbackTime: Double, limit: Double = 30) -> Double {
+        max(-limit, min(limit, lineStart - playbackTime))
+    }
+
     private static func weight(of line: String) -> Double {
         let syllables = line.split { $0.isWhitespace || $0.isPunctuation }
             .reduce(0) { $0 + LyricsHelper.syllableEstimate(String($1)) }
         return Double(max(1, syllables))
+    }
+}
+
+/// Remembers each song's lyric offset so a correction survives closing and reopening the view.
+///
+/// Offsets are metadata only, stored by audio path in Application Support as JSON. A missing or
+/// unreadable file simply means every song starts at zero.
+enum LyricOffsetStore {
+    static let limit = 30.0
+
+    static var defaultURL: URL { Paths.support.appendingPathComponent("lyric-offsets.json") }
+
+    /// Every saved offset, ignoring invalid numbers and clamping to the slider's range.
+    static func all(at url: URL = defaultURL) -> [String: Double] {
+        guard let data = try? Data(contentsOf: url),
+              let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        var clean: [String: Double] = [:]
+        for (path, value) in raw {
+            guard !path.isEmpty, let number = (value as? NSNumber)?.doubleValue,
+                  number.isFinite, abs(number) >= 0.05 else { continue }
+            clean[path] = max(-limit, min(limit, number))
+        }
+        return clean
+    }
+
+    /// The saved offset for one song, or zero when it has none.
+    static func offset(for path: String, at url: URL = defaultURL) -> Double {
+        guard !path.isEmpty else { return 0 }
+        return all(at: url)[path] ?? 0
+    }
+
+    /// Save (or clear, when near zero) one song's offset. Failures are harmless: the view still works.
+    static func setOffset(_ offset: Double, for path: String, at url: URL = defaultURL) {
+        guard !path.isEmpty, offset.isFinite else { return }
+        var offsets = all(at: url)
+        let clean = max(-limit, min(limit, offset))
+        if abs(clean) < 0.05 {
+            guard offsets.removeValue(forKey: path) != nil else { return }
+        } else {
+            offsets[path] = clean
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: offsets,
+                                                     options: [.prettyPrinted, .sortedKeys]) else { return }
+        let folder = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
     }
 }

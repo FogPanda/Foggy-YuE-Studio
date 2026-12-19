@@ -98,11 +98,11 @@ struct MascotView: View {
 
             // Spiky fringe on top of the head.
             Capsule().fill(ink).frame(width: 6, height: 19)
-                .rotationEffect(.degrees(-30)).position(x: 91, y: 47)
+                .rotationEffect(.degrees(-28)).position(x: 91, y: 47)
             Capsule().fill(ink).frame(width: 6, height: 23)
-                .position(x: 100, y: 44)
+                .rotationEffect(.degrees(4)).position(x: 100, y: 44)
             Capsule().fill(ink).frame(width: 6, height: 19)
-                .rotationEffect(.degrees(30)).position(x: 109, y: 47)
+                .rotationEffect(.degrees(30)).position(x: 110, y: 47)
 
             // Panda eye patches.
             Ellipse().fill(ink).frame(width: 36, height: 42)

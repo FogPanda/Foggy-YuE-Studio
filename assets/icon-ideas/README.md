@@ -48,9 +48,9 @@ shape's centre relative to the top-left of that canvas.
      `15 × 15` inner circle in `accent.opacity(0.6)`, at `(56, 49)` and `(144, 49)`.
    - **Head:** ellipse `124 × 108` at `(100, 96)` filled with `fur` (`rgb 0.99, 0.985, 0.97`)
      fading to `rgb 0.945, 0.94, 0.92`, rim `ink.opacity(0.35)` 2.5 pt.
-   - **Hair/fringe (symmetrical around x = 100):** three `ink` capsules, all width `6`:
-     left `height 19`, rotation `-30°`, at `(91, 47)`; centre `height 23`, rotation `0°`, at
-     `(100, 44)`; right `height 19`, rotation `+30°`, at `(109, 47)`.
+   - **Hair/fringe:** three `ink` capsules, all width `6`: left `height 19`, rotation `-28°`,
+     at `(91, 47)`; centre `height 23`, rotation `4°`, at `(100, 44)`; right `height 19`,
+     rotation `30°`, at `(110, 47)`.
    - **Eye patches:** two `ink` ellipses `36 × 42` rotated `+15°` at `(73, 99)` and `-15°` at
      `(127, 99)`.
    - **Eyes:** at `(74, 99)` and `(126, 99)`: ellipse `21 × 25` with a vertical gradient

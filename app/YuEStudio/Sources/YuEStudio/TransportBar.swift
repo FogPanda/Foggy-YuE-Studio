@@ -3,11 +3,17 @@ import SwiftUI
 /// Transport bar for the loaded song: back to start, skip, play/pause, scrub with times.
 struct TransportBar: View {
     @ObservedObject var players: Players
+    @ObservedObject private var waveforms = WaveformStore.shared
     @State private var showLyrics = false
 
     private var hasLyrics: Bool {
         guard let song = players.current, song.status == .ready else { return false }
         return !SongExport.lyrics(for: song).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var loadedPeaks: [CGFloat] {
+        guard let path = players.current?.path else { return [] }
+        return waveforms.peaks(for: path)
     }
 
     var body: some View {
@@ -16,11 +22,10 @@ struct TransportBar: View {
         let bounds = PlaybackClock.bounds(rangeStart: players.rangeStart,
                                           rangeEnd: players.rangeEnd,
                                           duration: players.duration)
-        // A slider needs a non-empty span even before the audio length is known.
-        let sliderEnd = max(bounds.end, bounds.start + 0.1)
+        let totalEnd = max(bounds.end, bounds.start)
         let shownTime = PlaybackClock.clamp(players.currentTime,
                                             rangeStart: bounds.start,
-                                            rangeEnd: sliderEnd,
+                                            rangeEnd: totalEnd,
                                             duration: players.duration)
             HStack(spacing: 14) {
                 if players.setlistName != nil {
@@ -46,16 +51,19 @@ struct TransportBar: View {
                     .help(players.upNext.map { "Play next in setlist: \($0.rowName)" } ?? "End of setlist")
                 }
                 Text(PlaybackClock.clock(shownTime)).monospacedDigit().font(.caption)
-                Slider(value: Binding(get: { shownTime },
-                                      set: { players.currentTime = PlaybackClock.clamp($0, rangeStart: bounds.start, rangeEnd: sliderEnd, duration: players.duration) }),
-                       in: bounds.start...sliderEnd,
-                       onEditingChanged: { editing in
-                           players.isScrubbing = editing
-                           if !editing { players.seek(to: players.currentTime) }
-                       })
+                WaveformSeekBar(peaks: loadedPeaks,
+                                duration: players.duration,
+                                rangeStart: bounds.start,
+                                rangeEnd: totalEnd,
+                                time: shownTime,
+                                isEnabled: loaded && totalEnd > bounds.start,
+                                onScrub: { players.isScrubbing = $0 },
+                                onSeek: { players.currentTime = $0 },
+                                onCommit: { players.seek(to: $0) })
+                    .frame(minWidth: 140, maxWidth: .infinity)
                     .help(players.isTrimmed
-                          ? "Drag to move through the trimmed range. The time on the left is where you are; the time on the right is the trim end."
-                          : "Drag to move through the song. The time on the left is where you are; the time on the right is the total length.")
+                          ? "Drag across the waveform to move through the trimmed range. The time on the left is where you are; the time on the right is the trim end."
+                          : "Drag across the waveform to move through the song. The time on the left is where you are; the time on the right is the total length.")
                 Text(PlaybackClock.clock(bounds.end)).monospacedDigit().font(.caption)
                 Button {
                     showLyrics = true
@@ -77,6 +85,10 @@ struct TransportBar: View {
             .disabled(!loaded)
             .padding(.horizontal, 14).padding(.vertical, 10)
             .background(.bar)
+            .task(id: song?.path) {
+                guard let path = song?.path else { return }
+                waveforms.load(path)
+            }
             .sheet(isPresented: $showLyrics) {
                 if let song {
                     LyricsFollowView(song: song, players: players)

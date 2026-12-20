@@ -288,30 +288,6 @@ struct TrimSheet: View {
     }
 }
 
-private struct WaveformBars: View {
-    let peaks: [CGFloat]
-    let startFraction: Double
-    let endFraction: Double
-
-    var body: some View {
-        Canvas { context, size in
-            guard !peaks.isEmpty else { return }
-            let slot = size.width / CGFloat(peaks.count)
-            for (index, peak) in peaks.enumerated() {
-                let center = (Double(index) + 0.5) / Double(peaks.count)
-                let selected = center >= startFraction && center <= endFraction
-                let height = max(2, peak * (size.height - 4))
-                let rect = CGRect(x: CGFloat(index) * slot,
-                                  y: (size.height - height) / 2,
-                                  width: max(1, slot - 1),
-                                  height: height)
-                context.fill(Path(roundedRect: rect, cornerRadius: min(slot / 2, 1.5)),
-                             with: .color(selected ? Color.accentColor : Color.secondary.opacity(0.40)))
-            }
-        }
-    }
-}
-
 private struct TrimHandle: View {
     var body: some View {
         RoundedRectangle(cornerRadius: 3)

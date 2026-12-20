@@ -211,7 +211,7 @@ final class Players: ObservableObject {
     /// than freezing the clock before the audio ends.
     private func updateCurrentTime(_ seconds: Double) {
         guard seconds.isFinite else { return }
-        if loadedTrim == nil, seconds > duration {
+        if !isTrimmed, seconds > duration {
             duration = seconds
             rangeEnd = max(rangeEnd, seconds)
         }

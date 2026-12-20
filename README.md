@@ -58,11 +58,13 @@ documentation, see [tonywestonuk/YuE-Studio](https://github.com/tonywestonuk/YuE
   click-to-seek and Sync from here line it up with the singing. The offset is remembered for each
   song until you reset it.
 
-- **Foggy the panda mascot.** A little chibi panda drawn in SwiftUI sits beside the Songs
-  heading, greets the empty song list and sits at the bottom of the help guide. It always wears
-  its blue hoodie and follows light/dark appearance, and holds still when Reduce Motion is on.
-  Right-click Foggy and choose Hide Foggy, or switch off Show Foggy the panda in Settings ▸
-  Appearance, to hide him everywhere. The **Midnight** Foggy illustration is the app icon.
+- **Foggy the panda mascot.** A little chibi panda drawn in SwiftUI floats anywhere in the main
+  window. Drag him to move him; drag the round corner handle or pinch to resize, and his position
+  and size are remembered. Right-click for Small, Medium and Large sizes, Reset position and size,
+  or Hide Foggy. He also watches the first setup and sits at the bottom of the help guide. He
+  always wears his blue hoodie and follows light/dark appearance, and holds still when Reduce
+  Motion is on. Switch off Show Foggy the panda in Settings ▸ Appearance to hide him everywhere.
+  The **Midnight** Foggy illustration is the app icon.
 
 See [`FORK_TODO.md`](FORK_TODO.md) for proposed features beyond the ones implemented here.
 

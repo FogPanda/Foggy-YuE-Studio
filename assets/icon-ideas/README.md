@@ -26,10 +26,10 @@ The only requirements are macOS 14+, `swiftc`, SwiftUI and AppKit (Xcode or the 
 ### 1. Live mascot source: `Mascot.swift`
 
 `MascotView` is a 200 × 200 design canvas of pure SwiftUI shapes. It is used live in the app
-(empty song list, Songs header, Help sidebar) through `FoggyView`, which respects the
-Settings ▸ Appearance show/hide preference, and, with `animated: false`, as the subject of every
-icon preview. Coordinates below are in the 200 × 200 canvas; SwiftUI `.position` places each
-shape's centre relative to the top-left of that canvas.
+(floating in the main window through `MovableFoggyOverlay`, plus the Help sidebar, Settings
+preview and first-run setup) and, with `animated: false`, as the subject of every icon preview.
+Coordinates below are in the 200 × 200 canvas; SwiftUI `.position` places each shape's centre
+relative to the top-left of that canvas.
 
 #### Layers, back to front
 
@@ -79,14 +79,18 @@ shape's centre relative to the top-left of that canvas.
 #### Sizing, colour and motion
 
 - The view lays out in a `200 × 200` frame, then scales by `size / 200` inside a `size × size`
-  frame. `size` defaults to `180`; the app uses `200` in the empty song list, `46` in the Songs
-  header and `96` in the Help sidebar; icons pass `790`, `1080` or `760` (see below).
+  frame. `size` defaults to `180`; the main window starts at `96` and can be resized from `44`
+  to `320`, the Help sidebar uses `96`, the Settings preview `72` and first-run setup `104`;
+  icons pass `790`, `1080` or `760` (see below).
 - `ink` is `rgb 0.16, 0.16, 0.21`; `fur` is `rgb 0.99, 0.985, 0.97`; `blue` is `rgb 0, 0.478, 1`
   (`#007AFF`). The halo, hoodie, sleeve, ear centres and note accents all use the fixed `blue`,
   so Foggy looks the same in every theme accent and matches the Midnight app icon.
-- `FoggyView` wraps `MascotView` for the app and reads `showFoggy` from `@AppStorage` (default
-  `true`), so the Settings ▸ Appearance toggle and right-click Hide Foggy remove him from every
-  in-app location at once. `HelpView` reads the same key directly.
+- `MovableFoggyOverlay` floats Foggy over the main window. Drag the panda to move him; drag the
+  round corner handle or pinch to resize. Position and size are stored as `foggyCenterX`,
+  `foggyCenterY` and `foggySize` in `@AppStorage`, and are clamped so he stays inside the window.
+  Right-click offers Small, Medium, Large, Reset position and size, and Hide Foggy. All in-app
+  appearances read `showFoggy` (default `true`), so the Settings ▸ Appearance toggle and Hide
+  Foggy remove him everywhere at once.
 - With `animated: true` (the app default), `.onAppear` starts a 2.2 s `easeInOut` autoreversing
   repeat of the `floating` state, moving fog/character/notes slightly. With
   `animated: false` (icons) or `accessibilityReduceMotion`, Foggy stays still.
@@ -213,7 +217,8 @@ sips -g pixelWidth -g pixelHeight assets/icon-ideas/foggy-icon-*.png
   `icon.json` sets a matching dark-navy fill (`rgb 0.05, 0.07, 0.22`) and turns off Icon Composer's
   extra glass/translucency layer, so the compiled icon keeps the Midnight artwork without a
   bright secondary frame.
-- **Preview the mascot live**: the same `MascotView` (through `FoggyView`) appears in the empty
-  song list, the Songs header and the Help guide; build the app to see it in its fixed blue and
-  the current light/dark appearance. Right-click Foggy or use Settings ▸ Appearance to hide or
-  show him.
+- **Preview the mascot live**: the same `MascotView` appears floating over the main window,
+  in the Help guide, in Settings ▸ Appearance and during first-run setup; build the app to see
+  it in its fixed blue and the current light/dark appearance. Drag Foggy around the main window
+  and use his corner handle or a pinch to resize; right-click for size presets, Reset position
+  and size, or Hide Foggy.

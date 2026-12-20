@@ -9,6 +9,9 @@ original song folders intact, and use temporary files in tests.
 - [x] **Non-destructive song trimming** — waveform editor, start/end handles, audition
   preview, `trim.json` sidecar, trim-aware playback/setlists, trimmed FLAC/WAV/package
   export, reset to full song, help topic and tests.
+- [x] **Movable, resizable Foggy** — drag the mascot around the main window, resize with
+  the corner handle or a pinch, remember his position and size, and reset him from his
+  right-click menu.
 
 ## Next up (playback and trimming)
 

@@ -206,26 +206,12 @@ struct MascotView: View {
 enum FoggyPreferences {
     /// Settings ▸ Appearance toggle. Defaults to on so Foggy stays visible after updating.
     static let visibleKey = "showFoggy"
-}
-
-/// Foggy, unless he is hidden from his right-click menu or Settings ▸ Appearance.
-struct FoggyView: View {
-    var size: CGFloat = 180
-    var animated = true
-    var help = "Foggy the panda, your YuE Studio mascot."
-
-    @AppStorage(FoggyPreferences.visibleKey) private var visible = true
-
-    var body: some View {
-        if visible {
-            MascotView(size: size, animated: animated)
-                .help(help)
-                .contextMenu {
-                    Button("Hide Foggy") { visible = false }
-                        .help("Hide the panda mascot. Bring him back in Settings ▸ Appearance.")
-                }
-        }
-    }
+    /// The floating mascot's saved size in points.
+    static let sizeKey = "foggySize"
+    /// The floating mascot's saved horizontal position, as a fraction of its travel range.
+    static let centerXKey = "foggyCenterX"
+    /// The floating mascot's saved vertical position, as a fraction of its travel range.
+    static let centerYKey = "foggyCenterY"
 }
 
 /// The little "w" smile under the panda's nose.

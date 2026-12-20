@@ -62,6 +62,9 @@ struct ContentView: View {
         }
         // System text sizes: the app should honour the user's accessibility setting.
         .frame(minWidth: 1000, minHeight: 700)
+        .overlay(alignment: .topLeading) {
+            MovableFoggyOverlay()
+        }
         .onAppear {
             backend.rescan()
             if backend.process == nil { backend.start() }
@@ -603,8 +606,6 @@ private struct ResultsPanel: View {
         .overlay {
             if backend.songs.isEmpty {
                 VStack(spacing: 10) {
-                    FoggyView(size: 200)
-                        .padding(.bottom, -6)
                     Text("No songs yet").font(.title3).bold()
                     Text("Write a style and some lyrics in the left pane, then press Generate. Finished songs appear here.")
                         .font(.callout).foregroundStyle(.secondary)
@@ -703,7 +704,6 @@ private struct ResultsPanel: View {
                     .accessibilityLabel("Setlists")
                 }
                 Spacer()
-                FoggyView(size: 46)
                 Button("Open songs folder") { NSWorkspace.shared.open(Paths.output) }.font(.callout)
                     .help("Open the folder where finished songs are saved in Finder.")
             }.padding(.horizontal, 8).padding(.vertical, 4).background(.bar)

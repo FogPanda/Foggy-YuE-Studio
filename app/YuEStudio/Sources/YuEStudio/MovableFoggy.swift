@@ -90,7 +90,6 @@ struct MovableFoggyOverlay: View {
                     }
                 }
                 .frame(width: size, height: size)
-                .position(center)
                 .onHover { hovering = $0 }
                 .animation(.easeInOut(duration: 0.12), value: hovering)
                 .contextMenu {
@@ -110,6 +109,7 @@ struct MovableFoggyOverlay: View {
                 .help("Drag Foggy to move him. Point at him to reveal the corner resize handle, or pinch to resize. Right-click for size presets and Reset.")
                 .accessibilityLabel("Foggy the panda mascot")
                 .accessibilityHint("Drag to move. Drag the corner handle to resize.")
+                .position(center)
             }
         }
         .coordinateSpace(name: coordinateSpace)

@@ -12,6 +12,9 @@ original song folders intact, and use temporary files in tests.
 - [x] **Movable, resizable Foggy** — drag the mascot around the main window, reveal the
   corner handle on hover (or pinch) to resize, remember his position and size, and reset
   him from his right-click menu.
+- [x] **Workbench tab** — a dedicated song-editing view with a searchable song list, song
+  details, play/synthesize/render controls and labelled buttons for every action in the
+  row's ⋯ menu. The ⋯ menu stays in the song list.
 
 ## Next up (playback and trimming)
 

@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var settings = SongSettings()
     @AppStorage("styleHeight") private var styleHeight = 104.0
     @AppStorage("logPanelHeight") private var logPanelHeight = 190.0
+    @AppStorage("workspaceTab") private var workspaceTabRaw = WorkspaceTab.studio.rawValue
 
     @State private var humming = false
     @State private var showScore: Song?
@@ -35,30 +36,29 @@ struct ContentView: View {
          "penalty_window": Int(settings.semWindow), "min_tokens": Int(settings.semMin), "max_tokens": Int(settings.semMax)]
     }
 
-    var body: some View {
-        HSplitView {
-            SongFormView(
-                backend: backend, remote: remote, sheetsage: sheetsage,
-                settings: settings,
-                styleHeight: $styleHeight, styleDragStart: $styleDragStart,
-                humming: $humming, transcribeSource: $transcribeSource, naming: $naming, writingLyrics: $writingLyrics,
-                lyricsAlert: $lyricsAlert, askAbout: $askAbout, lyricsVersion: $lyricsVersion,
-                onGenerate: { Task { await generateTapped() } },
-                onWriteLyrics: writeLyricsTapped,
-                onWriteLyricsConfirm: { Task { await writeLyrics() } },
-                onPickRecording: pickRecording
-            )
-            .frame(minWidth: 420, idealWidth: 500)
+    private var workspaceTab: WorkspaceTab {
+        WorkspaceTab(rawValue: workspaceTabRaw) ?? .studio
+    }
 
-            RightPaneView(
-                backend: backend,
-                logPanelHeight: $logPanelHeight, logDragStart: $logDragStart,
-                showScore: $showScore,
-                quality: quality, engines: engines, odeSteps: settings.odeSteps,
-                onReuse: reuse,
-                onRerender: { rerenderSong = $0 }
-            )
-            .frame(minWidth: 560)
+    var body: some View {
+        VStack(spacing: 0) {
+            workspaceSwitcher
+            Divider()
+            if workspaceTab == .workbench {
+                WorkbenchView(
+                    backend: backend,
+                    quality: quality, engines: engines, odeSteps: settings.odeSteps,
+                    showScore: $showScore,
+                    onReuse: { song in
+                        reuse(song)
+                        workspaceTabRaw = WorkspaceTab.studio.rawValue
+                    },
+                    onRerender: { rerenderSong = $0 },
+                    onOpenStudio: { workspaceTabRaw = WorkspaceTab.studio.rawValue }
+                )
+            } else {
+                studioView
+            }
         }
         // System text sizes: the app should honour the user's accessibility setting.
         .frame(minWidth: 1000, minHeight: 700)
@@ -95,10 +95,63 @@ struct ContentView: View {
         .sheet(item: $rerenderSong) { song in
             RerenderSheet(song: song, engines: engines, backend: backend)
         }
+        .sheet(item: $showScore) { song in
+            VStack(alignment: .leading) {
+                Text("Score for song \(song.index)").font(.headline)
+                ScrollView { Text(song.score).font(.system(.body, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                HStack { Spacer(); Button("Close") { showScore = nil }.keyboardShortcut(.cancelAction) }
+            }.padding().frame(width: 640, height: 480)
+        }
         .alert("Couldn't start re-render", isPresented: Binding(get: { backend.notice != nil }, set: { if !$0 { backend.notice = nil } })) {
             Button("OK", role: .cancel) { backend.notice = nil }
         } message: {
             Text(backend.notice ?? "")
+        }
+    }
+
+    private var workspaceSwitcher: some View {
+        HStack {
+            Spacer()
+            Picker("Workspace", selection: $workspaceTabRaw) {
+                ForEach(WorkspaceTab.allCases) { tab in
+                    Label(tab.title, systemImage: tab.icon).tag(tab.rawValue)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 300)
+            .help("Switch between writing songs in Studio and editing them in the Workbench.")
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.bar)
+    }
+
+    private var studioView: some View {
+        HSplitView {
+            SongFormView(
+                backend: backend, remote: remote, sheetsage: sheetsage,
+                settings: settings,
+                styleHeight: $styleHeight, styleDragStart: $styleDragStart,
+                humming: $humming, transcribeSource: $transcribeSource, naming: $naming, writingLyrics: $writingLyrics,
+                lyricsAlert: $lyricsAlert, askAbout: $askAbout, lyricsVersion: $lyricsVersion,
+                onGenerate: { Task { await generateTapped() } },
+                onWriteLyrics: writeLyricsTapped,
+                onWriteLyricsConfirm: { Task { await writeLyrics() } },
+                onPickRecording: pickRecording
+            )
+            .frame(minWidth: 420, idealWidth: 500)
+
+            RightPaneView(
+                backend: backend,
+                logPanelHeight: $logPanelHeight, logDragStart: $logDragStart,
+                showScore: $showScore,
+                quality: quality, engines: engines, odeSteps: settings.odeSteps,
+                onReuse: reuse,
+                onRerender: { rerenderSong = $0 }
+            )
+            .frame(minWidth: 560)
         }
     }
 
@@ -707,13 +760,6 @@ private struct ResultsPanel: View {
                 Button("Open songs folder") { NSWorkspace.shared.open(Paths.output) }.font(.callout)
                     .help("Open the folder where finished songs are saved in Finder.")
             }.padding(.horizontal, 8).padding(.vertical, 4).background(.bar)
-        }
-        .sheet(item: $showScore) { song in
-            VStack(alignment: .leading) {
-                Text("Score for song \(song.index)").font(.headline)
-                ScrollView { Text(song.score).font(.system(.body, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                HStack { Spacer(); Button("Close") { showScore = nil }.keyboardShortcut(.cancelAction) }
-            }.padding().frame(width: 640, height: 480)
         }
         .sheet(isPresented: $managingProjects) {
             ProjectsManagerSheet(onChange: reloadProjects)

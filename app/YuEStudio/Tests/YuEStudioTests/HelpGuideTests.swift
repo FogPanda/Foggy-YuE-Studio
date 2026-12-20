@@ -31,7 +31,7 @@ final class HelpGuideTests: XCTestCase {
             "Add to favorites / Remove from favorites", "Favorites filter",
             "Export audio (FLAC)…", "Export audio (WAV)…", "Export score (ABC)…",
             "Remix prompts…", "Setlists", "Manage setlists…", "Copy lyrics",
-            "Export lyrics (TXT)…", "Export song package…", "Trim song…",
+            "Export lyrics (TXT)…", "Export song package…", "Trim song…", "Workbench",
             "Neural Engine", "Queue stacking", "Render size and memory",
             "Heat and power", "Audio artifacts",
             "Lyrics helper", "Insert section", "Appearance themes", "Accent colour",

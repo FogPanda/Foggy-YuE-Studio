@@ -40,7 +40,14 @@ documentation, see [tonywestonuk/YuE-Studio](https://github.com/tonywestonuk/YuE
   songs toolbar; playback continues to the next song automatically, with previous/next controls
   in the transport bar and menu-bar player. Setlists are labels stored locally and never move or
   delete audio files.
-- **Song trimming.** From a finished song's ⋯ menu, choose Trim song… to set a start and end
+- **Workbench tab.** Switch between **Studio** and **Workbench** at the top of the main window.
+  Workbench is a dedicated view for working on existing songs: pick a song on the left and get
+  its details plus labelled buttons for every action in the row's ⋯ menu — trim, reuse settings,
+  save to the prompt library, show score, re-render, compare decoders, favorites, projects,
+  setlists, audio/score/lyrics/package exports, Reveal in Finder, Copy path and move to Trash.
+  The ⋯ menu stays in the song list for quick access.
+- **Song trimming.** From a finished song's ⋯ menu or the Workbench tab, choose Trim song… to
+  set a start and end
   point with a waveform preview and audition the range. Trimming is non-destructive: a small
   `trim.json` sits beside the audio, playback and setlist playback stay within the selected
   range, and FLAC/WAV exports and song packages contain only the trimmed audio. Reset to full song

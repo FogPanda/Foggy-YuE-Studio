@@ -352,7 +352,7 @@ enum HelpGuide {
                 HelpEntry(name: "When the queue finishes",
                           text: "The Dock icon shows a badge with the number of active songs and bounces when the last song finishes. Packaged app builds also show a notification; switch this off in Settings ▸ Appearance."),
                 HelpEntry(name: "Foggy the panda",
-                          text: "Foggy is the studio's little chibi panda mascot. In the main window, drag him anywhere to move him; drag the round corner handle or pinch to resize him. His position and size are remembered. Right-click him for Small, Medium and Large sizes, Reset position and size, or Hide Foggy. He also watches the first setup and sits at the bottom of this guide. He is decoration only, always wears his blue hoodie and follows appearance, and stops bobbing if Reduce Motion is on. To hide him everywhere, right-click and choose Hide Foggy, or switch off Show Foggy the panda in Settings ▸ Appearance.")
+                          text: "Foggy is the studio's little chibi panda mascot. In the main window, drag him anywhere to move him. Point at him to reveal the corner resize handle, then drag it, or pinch to resize him. His position and size are remembered. Right-click him for Small, Medium and Large sizes, Reset position and size, or Hide Foggy. He also watches the first setup and sits at the bottom of this guide. He is decoration only, always wears his blue hoodie and follows appearance, and stops bobbing if Reduce Motion is on. To hide him everywhere, right-click and choose Hide Foggy, or switch off Show Foggy the panda in Settings ▸ Appearance.")
             ]
         )
     ]

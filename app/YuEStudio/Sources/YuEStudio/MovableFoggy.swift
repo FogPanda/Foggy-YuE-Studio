@@ -69,6 +69,7 @@ struct MovableFoggyOverlay: View {
     @State private var resizeStartSize: Double?
     @State private var resizeTopLeft: CGPoint?
     @State private var pinchStartSize: Double?
+    @State private var hovering = false
 
     private let coordinateSpace = "foggy-window"
 
@@ -83,10 +84,15 @@ struct MovableFoggyOverlay: View {
                         .contentShape(Rectangle())
                         .gesture(moveGesture(size: size, container: geometry.size))
                         .simultaneousGesture(magnifyGesture(size: size, container: geometry.size))
-                    resizeHandle(size: size, container: geometry.size)
+                    if hovering || resizeStartSize != nil {
+                        resizeHandle(size: size, container: geometry.size)
+                            .transition(.opacity)
+                    }
                 }
                 .frame(width: size, height: size)
                 .position(center)
+                .onHover { hovering = $0 }
+                .animation(.easeInOut(duration: 0.12), value: hovering)
                 .contextMenu {
                     Button("Reset position and size") { resetPlacement() }
                         .help("Put Foggy back at the top-right of the main window at his default size.")
@@ -101,7 +107,7 @@ struct MovableFoggyOverlay: View {
                     Button("Hide Foggy") { visible = false }
                         .help("Hide the panda mascot. Bring him back in Settings ▸ Appearance.")
                 }
-                .help("Drag Foggy to move him. Drag the corner handle or pinch to resize. Right-click for size presets and Reset.")
+                .help("Drag Foggy to move him. Point at him to reveal the corner resize handle, or pinch to resize. Right-click for size presets and Reset.")
                 .accessibilityLabel("Foggy the panda mascot")
                 .accessibilityHint("Drag to move. Drag the corner handle to resize.")
             }

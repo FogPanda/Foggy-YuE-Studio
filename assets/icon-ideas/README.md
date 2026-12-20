@@ -85,8 +85,9 @@ relative to the top-left of that canvas.
 - `ink` is `rgb 0.16, 0.16, 0.21`; `fur` is `rgb 0.99, 0.985, 0.97`; `blue` is `rgb 0, 0.478, 1`
   (`#007AFF`). The halo, hoodie, sleeve, ear centres and note accents all use the fixed `blue`,
   so Foggy looks the same in every theme accent and matches the Midnight app icon.
-- `MovableFoggyOverlay` floats Foggy over the main window. Drag the panda to move him; drag the
-  round corner handle or pinch to resize. Position and size are stored as `foggyCenterX`,
+- `MovableFoggyOverlay` floats Foggy over the main window. Drag the panda to move him; point at
+  him to reveal the round corner resize handle, then drag it or pinch to resize. Position and size
+  are stored as `foggyCenterX`,
   `foggyCenterY` and `foggySize` in `@AppStorage`, and are clamped so he stays inside the window.
   Right-click offers Small, Medium, Large, Reset position and size, and Hide Foggy. All in-app
   appearances read `showFoggy` (default `true`), so the Settings ▸ Appearance toggle and Hide
@@ -219,6 +220,6 @@ sips -g pixelWidth -g pixelHeight assets/icon-ideas/foggy-icon-*.png
   bright secondary frame.
 - **Preview the mascot live**: the same `MascotView` appears floating over the main window,
   in the Help guide, in Settings ▸ Appearance and during first-run setup; build the app to see
-  it in its fixed blue and the current light/dark appearance. Drag Foggy around the main window
-  and use his corner handle or a pinch to resize; right-click for size presets, Reset position
-  and size, or Hide Foggy.
+  it in its fixed blue and the current light/dark appearance. Drag Foggy around the main window;
+  point at him to reveal the corner resize handle and drag it, or pinch, to resize. Right-click
+  for size presets, Reset position and size, or Hide Foggy.

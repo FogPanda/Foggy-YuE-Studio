@@ -59,7 +59,8 @@ documentation, see [tonywestonuk/YuE-Studio](https://github.com/tonywestonuk/YuE
   song until you reset it.
 
 - **Foggy the panda mascot.** A little chibi panda drawn in SwiftUI floats anywhere in the main
-  window. Drag him to move him; drag the round corner handle or pinch to resize, and his position
+  window. Drag him to move him; point at him to reveal the corner resize handle, then drag it (or
+  pinch) to resize, and his position
   and size are remembered. Right-click for Small, Medium and Large sizes, Reset position and size,
   or Hide Foggy. He also watches the first setup and sits at the bottom of the help guide. He
   always wears his blue hoodie and follows light/dark appearance, and holds still when Reduce

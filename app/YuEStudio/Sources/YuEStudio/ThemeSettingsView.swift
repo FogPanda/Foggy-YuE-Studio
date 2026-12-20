@@ -93,7 +93,7 @@ struct AppearanceSettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("Show Foggy the panda", isOn: $showFoggy)
                             .help("Hide or show the little panda mascot around the studio.")
-                        Text("Foggy always wears his blue hoodie. In the main window, drag him to move him and drag the corner handle or pinch to resize. When hidden he leaves the main window and the Help guide; right-clicking him also offers Hide Foggy and Reset position and size.")
+                        Text("Foggy always wears his blue hoodie. In the main window, drag him to move him. Point at him to reveal the corner resize handle, then drag it or pinch to resize. When hidden he leaves the main window and the Help guide; right-clicking him also offers Hide Foggy and Reset position and size.")
                             .font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }

@@ -2,20 +2,21 @@ import Foundation
 import AVFoundation
 import Combine
 
+/// One playback engine for the transport, menu-bar player, lyrics follow and setlists.
+///
+/// `AVAudioPlayer` is used instead of `AVPlayer` because `AVPlayer` mis-seeks FLAC files on macOS:
+/// seeking to a time can play audio from an earlier part of the file while still reporting the
+/// requested time, so playback drifts away from the waveform and runs past the song's length.
+/// `AVAudioPlayer` reads the same FLAC through the AudioToolbox stack used by `AVAudioFile`, which
+/// seeks accurately, and it reports the audio file's real length as soon as it is opened.
 @MainActor
-final class Players: ObservableObject {
+final class Players: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// One player at a time, with transport state for the bar under the song list.
-    private var player: AVPlayer?
-    private var timeObserver: Any?
-    private var trimEndObserver: Any?
-    private var endObserver: NSObjectProtocol?
+    private var player: AVAudioPlayer?
+    private var timeTimer: Timer?
     /// The trim of the song that is currently loaded, kept separately from the song value so a
     /// refresh of the list cannot change the active playback range.
     private var loadedTrim: SongTrim?
-    /// Reads the real audio length in the background; the saved length can be stale.
-    private var durationTask: Task<Void, Never>?
-    /// Bumped whenever the player is unloaded, so a late duration read cannot land on a new song.
-    private var loadGeneration = 0
     @Published var playing: String?              // song id when playing
     @Published var current: Song?                // the song loaded in the player (playing or paused)
     @Published var currentTime = 0.0
@@ -91,12 +92,17 @@ final class Players: ObservableObject {
         if bounds.end > bounds.start && (currentTime < bounds.start - 0.05 || currentTime >= bounds.end - 0.05) {
             seek(to: bounds.start)
         }
-        player.play(); playing = current.id
+        if player.play() {
+            playing = current.id
+        } else {
+            playing = nil
+        }
     }
     func seek(to seconds: Double) {
         guard let player else { return }
-        currentTime = PlaybackClock.clamp(seconds, rangeStart: rangeStart, rangeEnd: rangeEnd, duration: duration)
-        player.seek(to: CMTime(seconds: currentTime, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        let target = PlaybackClock.clamp(seconds, rangeStart: rangeStart, rangeEnd: rangeEnd, duration: duration)
+        currentTime = target
+        player.currentTime = target
     }
     func skip(_ delta: Double) { seek(to: currentTime + delta) }
     func rewind() { seek(to: rangeStart) }
@@ -113,15 +119,13 @@ final class Players: ObservableObject {
                 let range = SongTrim.range(for: song.trim, duration: duration)
                 rangeStart = range.start
                 rangeEnd = range.end
-                installTrimEndObserver(on: player)
-                currentTime = PlaybackClock.clamp(currentTime, rangeStart: rangeStart, rangeEnd: rangeEnd, duration: duration)
-                if currentTime < rangeStart || currentTime > rangeEnd {
-                    seek(to: rangeStart)
-                }
+                let clamped = PlaybackClock.clamp(currentTime, rangeStart: rangeStart, rangeEnd: rangeEnd, duration: duration)
+                currentTime = clamped
+                player?.currentTime = clamped
             }
             if wasPlaying {
                 if rangeEnd > rangeStart, currentTime >= rangeEnd - 0.05 { seek(to: rangeStart) }
-                player?.play(); playing = song.id
+                if player?.play() == true { playing = song.id } else { playing = nil }
             }
         }
         updateQueueState()
@@ -150,96 +154,46 @@ final class Players: ObservableObject {
 
     private func load(_ song: Song) {
         unloadPlayer()
-        let item = AVPlayerItem(url: URL(fileURLWithPath: song.path))
-        let p = AVPlayer(playerItem: item)
-        player = p; current = song
+        let audioPlayer = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: song.path))
+        audioPlayer?.delegate = self
+        audioPlayer?.prepareToPlay()
+        player = audioPlayer
+        current = song
         loadedTrim = song.trim
-        duration = song.seconds
+        let length = audioPlayer?.duration ?? 0
+        duration = length.isFinite && length > 0 ? length : song.seconds
         let range = SongTrim.range(for: song.trim, duration: duration)
         rangeStart = range.start
         rangeEnd = duration > 0 ? range.end : 0
         currentTime = rangeStart
-        installTrimEndObserver(on: p)
-        if rangeStart > 0 {
-            p.seek(to: CMTime(seconds: rangeStart, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        }
-        loadRealDuration(from: item, generation: loadGeneration)
-        timeObserver = p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] t in
-            // The callback is delivered on the main queue, but AVFoundation types it as @Sendable.
+        audioPlayer?.currentTime = rangeStart
+        startTimeUpdates()
+    }
+
+    private func startTimeUpdates() {
+        timeTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            // The timer runs on the main run loop, but its block is not actor-isolated.
             MainActor.assumeIsolated {
-                guard let self, !self.isScrubbing else { return }
-                self.updateDurationIfNeeded(item.duration.seconds)
-                self.updateCurrentTime(t.seconds)
+                self?.refreshPlaybackTime()
             }
         }
-        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.finishedPlaying() }
-        }
+        RunLoop.main.add(timer, forMode: .common)
+        timeTimer = timer
     }
 
-    /// Ask the asset for its real length. The saved length can be stale after a re-render, and
-    /// `AVPlayerItem.duration` is not always known when the item is created.
-    private func loadRealDuration(from item: AVPlayerItem, generation: Int) {
-        durationTask?.cancel()
-        let asset = item.asset
-        durationTask = Task { [weak self] in
-            guard let loaded = try? await asset.load(.duration),
-                  loaded.isNumeric else { return }
-            await MainActor.run {
-                guard let self, generation == self.loadGeneration, self.current != nil else { return }
-                self.updateDurationIfNeeded(loaded.seconds)
-            }
-        }
-    }
-
-    /// Keep the transport's total in step with the real audio. A trimmed song keeps its trim;
-    /// an untrimmed song runs to its full length.
-    private func updateDurationIfNeeded(_ seconds: Double) {
-        guard seconds.isFinite, seconds > 0 else { return }
-        guard abs(seconds - duration) >= 0.05 else { return }
-        duration = seconds
-        let range = SongTrim.range(for: loadedTrim, duration: seconds)
-        let rangeChanged = abs(range.start - rangeStart) >= 0.01 || abs(range.end - rangeEnd) >= 0.01
-        rangeStart = range.start
-        rangeEnd = range.end
-        if rangeChanged { installTrimEndObserver(on: player) }
-        currentTime = PlaybackClock.clamp(currentTime, rangeStart: rangeStart, rangeEnd: rangeEnd, duration: duration)
-    }
-
-    /// Advance the readout, keeping it inside the range the transport shows. If the saved length
-    /// was too short for an untrimmed song, let the range grow with the real playback time rather
-    /// than freezing the clock before the audio ends.
-    private func updateCurrentTime(_ seconds: Double) {
+    private func refreshPlaybackTime() {
+        guard !isScrubbing, playing != nil, let player else { return }
+        let seconds = player.currentTime
         guard seconds.isFinite else { return }
-        if !isTrimmed, seconds > duration {
-            duration = seconds
-            rangeEnd = max(rangeEnd, seconds)
-        }
         let clamped = PlaybackClock.clamp(seconds, rangeStart: rangeStart, rangeEnd: rangeEnd, duration: duration)
-        if abs(clamped - currentTime) >= 0.25 { currentTime = clamped }
-        if playing != nil,
-           rangeEnd > rangeStart,
-           rangeEnd < duration - 0.02,
-           seconds >= rangeEnd - 0.02 {
-            reachedTrimEnd()
+        if abs(clamped - currentTime) >= 0.02 { currentTime = clamped }
+        if PlaybackClock.hasReachedEnd(seconds, rangeStart: rangeStart, rangeEnd: rangeEnd, duration: duration) {
+            reachedEnd()
         }
     }
 
-    /// Stop or move to the next queued song at the saved trim's end, before the full file ends.
-    private func installTrimEndObserver(on player: AVPlayer?) {
-        if let trimEndObserver, let old = self.player { old.removeTimeObserver(trimEndObserver) }
-        trimEndObserver = nil
-        guard let player, rangeEnd > rangeStart, duration > 0, rangeEnd < duration - 0.02 else { return }
-        let boundary = NSValue(time: CMTime(seconds: rangeEnd, preferredTimescale: 600))
-        trimEndObserver = player.addBoundaryTimeObserver(forTimes: [boundary], queue: .main) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.playing != nil else { return }
-                self.reachedTrimEnd()
-            }
-        }
-    }
-
-    private func reachedTrimEnd() {
+    private func reachedEnd() {
         guard playing != nil else { return }
         finishedPlaying()
     }
@@ -265,14 +219,30 @@ final class Players: ObservableObject {
     }
 
     private func unloadPlayer() {
-        loadGeneration &+= 1
-        durationTask?.cancel()
-        durationTask = nil
-        if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
-        if let trimEndObserver, let player { player.removeTimeObserver(trimEndObserver) }
-        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-        timeObserver = nil; trimEndObserver = nil; endObserver = nil
-        player?.pause(); player = nil; current = nil; playing = nil; currentTime = 0; duration = 0
+        timeTimer?.invalidate()
+        timeTimer = nil
+        player?.delegate = nil
+        player?.stop()
+        player = nil
+        current = nil; playing = nil; currentTime = 0; duration = 0
         rangeStart = 0; rangeEnd = 0; loadedTrim = nil
+    }
+
+    // MARK: AVAudioPlayerDelegate
+
+    /// The file's natural end. Check that the callback is for the loaded player, since replacing
+    /// a song unloads the old one.
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
+            guard let self, self.player === player else { return }
+            self.reachedEnd()
+        }
+    }
+
+    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        Task { @MainActor [weak self] in
+            guard let self, self.player === player else { return }
+            self.reachedEnd()
+        }
     }
 }

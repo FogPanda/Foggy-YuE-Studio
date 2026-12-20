@@ -53,4 +53,26 @@ final class PlaybackClockTests: XCTestCase {
         XCTAssertEqual(PlaybackClock.clock(shown), PlaybackClock.clock(bounds.end))
         XCTAssertEqual(PlaybackClock.clock(shown), "3:14")
     }
+
+    func testEndDetectedForFullAndTrimmedSongs() {
+        // Full song: detected at and near the real length, not while still earlier.
+        XCTAssertTrue(PlaybackClock.hasReachedEnd(194.87, rangeStart: 0, rangeEnd: 194.87, duration: 194.87))
+        XCTAssertTrue(PlaybackClock.hasReachedEnd(194.83, rangeStart: 0, rangeEnd: 194.87, duration: 194.87))
+        XCTAssertFalse(PlaybackClock.hasReachedEnd(194.70, rangeStart: 0, rangeEnd: 194.87, duration: 194.87))
+        // Trimmed song: ends at the trim end, not the full length.
+        XCTAssertTrue(PlaybackClock.hasReachedEnd(90, rangeStart: 12, rangeEnd: 90, duration: 231))
+        XCTAssertFalse(PlaybackClock.hasReachedEnd(89.5, rangeStart: 12, rangeEnd: 90, duration: 231))
+        // Falls back to duration when the saved range is unusable.
+        XCTAssertTrue(PlaybackClock.hasReachedEnd(120, rangeStart: 0, rangeEnd: 0, duration: 120))
+        XCTAssertFalse(PlaybackClock.hasReachedEnd(60, rangeStart: 90, rangeEnd: 90, duration: 0))
+        XCTAssertFalse(PlaybackClock.hasReachedEnd(.nan, rangeStart: 0, rangeEnd: 60, duration: 60))
+    }
+
+    func testUntrimmedSavedLengthIsClampedToRealLength() {
+        // A stale saved length of 3:30 must not let the transport show more than the 3:14 audio.
+        let bounds = PlaybackClock.bounds(rangeStart: 0, rangeEnd: 0, duration: 194.87)
+        XCTAssertEqual(PlaybackClock.clamp(210, rangeStart: bounds.start, rangeEnd: bounds.end, duration: 194.87),
+                       bounds.end, accuracy: 0.001)
+        XCTAssertTrue(PlaybackClock.hasReachedEnd(195, rangeStart: bounds.start, rangeEnd: bounds.end, duration: 194.87))
+    }
 }

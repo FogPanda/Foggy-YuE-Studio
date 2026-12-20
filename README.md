@@ -52,6 +52,12 @@ documentation, see [tonywestonuk/YuE-Studio](https://github.com/tonywestonuk/YuE
   `trim.json` sits beside the audio, playback and setlist playback stay within the selected
   range, and FLAC/WAV exports and song packages contain only the trimmed audio. Reset to full song
   restores the entire track.
+- **Waveform transport and accurate playback.** The transport bar shows a waveform scrubber that
+  spans the loaded song or just its trimmed range. Drag the slim handle above it up or down to
+  make the waveform taller or shorter; the height is remembered between launches. Playback reads
+  the audio file's real length and seeks accurately, and it stops at the end of the shown range
+  rather than running past the time on the right. When a trimmed song ends, playback stops at the
+  trim end or moves on to the next setlist song.
 - **Export helpers.** Copy a song's saved lyrics, export them as a plain text file, or export a
   song package folder containing the audio, saved lyrics, ABC score and a small details file.
   Existing folders are never overwritten.

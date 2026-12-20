@@ -72,6 +72,20 @@ enum WaveformSamples {
     }
 }
 
+/// Height rules for the transport waveform. Shared by the drag handle and the saved setting so a
+/// stored value is always usable.
+enum SeekBarHeight {
+    static let key = "seekbarHeight"
+    static let defaultHeight = 26.0
+    static let minimum = 18.0
+    static let maximum = 240.0
+
+    static func clamp(_ height: Double) -> Double {
+        guard height.isFinite else { return defaultHeight }
+        return min(max(height, minimum), maximum)
+    }
+}
+
 /// A waveform scrubber for the transport. The bar spans the playable range, so a trimmed song
 /// shows just the trimmed part; the playhead and the time labels always agree.
 struct WaveformSeekBar: View {
@@ -134,7 +148,6 @@ struct WaveformSeekBar: View {
                     }
             )
         }
-        .frame(height: 26)
         .accessibilityElement()
         .accessibilityLabel("Playback position")
         .accessibilityValue("\(PlaybackClock.clock(clampedTime)) of \(PlaybackClock.clock(rangeEnd))")

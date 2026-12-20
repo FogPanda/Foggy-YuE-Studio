@@ -60,4 +60,14 @@ final class WaveformTests: XCTestCase {
         XCTAssertEqual(peaks.count, 32)
         XCTAssertEqual(peaks.max() ?? 0, 1, accuracy: 0.001)
     }
+
+    func testSeekBarHeightClampsAndKeepsDefaultForInvalidValues() {
+        XCTAssertEqual(SeekBarHeight.clamp(120), 120)
+        XCTAssertEqual(SeekBarHeight.clamp(SeekBarHeight.defaultHeight), SeekBarHeight.defaultHeight)
+        XCTAssertEqual(SeekBarHeight.clamp(2), SeekBarHeight.minimum)
+        XCTAssertEqual(SeekBarHeight.clamp(10_000), SeekBarHeight.maximum)
+        XCTAssertEqual(SeekBarHeight.clamp(.nan), SeekBarHeight.defaultHeight)
+        XCTAssertEqual(SeekBarHeight.clamp(.infinity), SeekBarHeight.defaultHeight)
+        XCTAssertEqual(SeekBarHeight.clamp(-.infinity), SeekBarHeight.defaultHeight)
+    }
 }

@@ -15,6 +15,12 @@ original song folders intact, and use temporary files in tests.
 - [x] **Workbench tab** — a dedicated song-editing view with a searchable song list, song
   details, play/synthesize/render controls and labelled buttons for every action in the
   row's ⋯ menu. The ⋯ menu stays in the song list.
+- [x] **Resizable waveform seek bar** — drag the handle above the transport waveform up or
+  down to change its height (remembered between launches), with hover cursor, tooltip,
+  VoiceOver adjustable control and tests.
+- [x] **Accurate playback and stopping** — playback uses `AVAudioPlayer` so seeks land at the
+  requested time, the transport total is the audio file's real length, and playback stops at
+  the real end (or trim end) instead of running past the displayed clock.
 
 ## Next up (playback and trimming)
 

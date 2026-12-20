@@ -4,7 +4,9 @@ import SwiftUI
 struct TransportBar: View {
     @ObservedObject var players: Players
     @ObservedObject private var waveforms = WaveformStore.shared
+    @AppStorage(SeekBarHeight.key) private var seekbarHeight = SeekBarHeight.defaultHeight
     @State private var showLyrics = false
+    @State private var seekbarDragStart: Double?
 
     private var hasLyrics: Bool {
         guard let song = players.current, song.status == .ready else { return false }
@@ -51,19 +53,23 @@ struct TransportBar: View {
                     .help(players.upNext.map { "Play next in setlist: \($0.rowName)" } ?? "End of setlist")
                 }
                 Text(PlaybackClock.clock(shownTime)).monospacedDigit().font(.caption)
-                WaveformSeekBar(peaks: loadedPeaks,
-                                duration: players.duration,
-                                rangeStart: bounds.start,
-                                rangeEnd: totalEnd,
-                                time: shownTime,
-                                isEnabled: loaded && totalEnd > bounds.start,
-                                onScrub: { players.isScrubbing = $0 },
-                                onSeek: { players.currentTime = $0 },
-                                onCommit: { players.seek(to: $0) })
-                    .frame(minWidth: 140, maxWidth: .infinity)
-                    .help(players.isTrimmed
-                          ? "Drag across the waveform to move through the trimmed range. The time on the left is where you are; the time on the right is the trim end."
-                          : "Drag across the waveform to move through the song. The time on the left is where you are; the time on the right is the total length.")
+                VStack(spacing: 2) {
+                    SeekBarHeightHandle(height: $seekbarHeight, dragStart: $seekbarDragStart)
+                    WaveformSeekBar(peaks: loadedPeaks,
+                                    duration: players.duration,
+                                    rangeStart: bounds.start,
+                                    rangeEnd: totalEnd,
+                                    time: shownTime,
+                                    isEnabled: loaded && totalEnd > bounds.start,
+                                    onScrub: { players.isScrubbing = $0 },
+                                    onSeek: { players.currentTime = $0 },
+                                    onCommit: { players.seek(to: $0) })
+                        .frame(height: CGFloat(SeekBarHeight.clamp(seekbarHeight)))
+                        .help(players.isTrimmed
+                              ? "Drag across the waveform to move through the trimmed range. The time on the left is where you are; the time on the right is the trim end."
+                              : "Drag across the waveform to move through the song. The time on the left is where you are; the time on the right is the total length.")
+                }
+                .frame(minWidth: 140, maxWidth: .infinity)
                 Text(PlaybackClock.clock(bounds.end)).monospacedDigit().font(.caption)
                 Button {
                     showLyrics = true
@@ -94,5 +100,51 @@ struct TransportBar: View {
                     LyricsFollowView(song: song, players: players)
                 }
             }
+    }
+}
+
+/// Slim handle above the transport waveform. Dragging up makes the waveform taller, dragging
+/// down makes it shorter; the chosen height is remembered between launches.
+private struct SeekBarHeightHandle: View {
+    @Binding var height: Double
+    @Binding var dragStart: Double?
+    @State private var hovering = false
+
+    var body: some View {
+        ZStack {
+            Capsule()
+                .fill(Color.secondary.opacity(hovering ? 0.65 : 0.30))
+                .frame(width: 36, height: 4)
+        }
+        .frame(height: 9)
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            hovering = inside
+            if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    let start = dragStart ?? SeekBarHeight.clamp(height)
+                    dragStart = start
+                    height = SeekBarHeight.clamp(start - value.translation.height)
+                }
+                .onEnded { _ in dragStart = nil }
+        )
+        .accessibilityElement()
+        .accessibilityLabel("Waveform height")
+        .accessibilityValue("\(Int(SeekBarHeight.clamp(height).rounded())) points")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment:
+                height = SeekBarHeight.clamp(SeekBarHeight.clamp(height) + 8)
+            case .decrement:
+                height = SeekBarHeight.clamp(SeekBarHeight.clamp(height) - 8)
+            @unknown default:
+                break
+            }
+        }
+        .help("Drag up or down to make the waveform taller or shorter.")
     }
 }

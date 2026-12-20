@@ -13,8 +13,15 @@ struct TransportBar: View {
     var body: some View {
         let song = players.current
         let loaded = song != nil
-        let rawStart = players.rangeEnd > players.rangeStart ? players.rangeStart : 0
-        let rawEnd = max(players.rangeEnd > players.rangeStart ? players.rangeEnd : players.duration, rawStart + 0.1)
+        let bounds = PlaybackClock.bounds(rangeStart: players.rangeStart,
+                                          rangeEnd: players.rangeEnd,
+                                          duration: players.duration)
+        // A slider needs a non-empty span even before the audio length is known.
+        let sliderEnd = max(bounds.end, bounds.start + 0.1)
+        let shownTime = PlaybackClock.clamp(players.currentTime,
+                                            rangeStart: bounds.start,
+                                            rangeEnd: sliderEnd,
+                                            duration: players.duration)
             HStack(spacing: 14) {
                 if players.setlistName != nil {
                     Button(action: { players.previous() }) {
@@ -38,10 +45,10 @@ struct TransportBar: View {
                     .disabled(players.upNext == nil)
                     .help(players.upNext.map { "Play next in setlist: \($0.rowName)" } ?? "End of setlist")
                 }
-                Text(clock(players.currentTime)).monospacedDigit().font(.caption)
-                Slider(value: Binding(get: { min(max(players.currentTime, rawStart), rawEnd) },
-                                      set: { players.currentTime = $0 }),
-                       in: rawStart...rawEnd,
+                Text(PlaybackClock.clock(shownTime)).monospacedDigit().font(.caption)
+                Slider(value: Binding(get: { shownTime },
+                                      set: { players.currentTime = PlaybackClock.clamp($0, rangeStart: bounds.start, rangeEnd: sliderEnd, duration: players.duration) }),
+                       in: bounds.start...sliderEnd,
                        onEditingChanged: { editing in
                            players.isScrubbing = editing
                            if !editing { players.seek(to: players.currentTime) }
@@ -49,7 +56,7 @@ struct TransportBar: View {
                     .help(players.isTrimmed
                           ? "Drag to move through the trimmed range. The time on the left is where you are; the time on the right is the trim end."
                           : "Drag to move through the song. The time on the left is where you are; the time on the right is the total length.")
-                Text(clock(rawEnd)).monospacedDigit().font(.caption)
+                Text(PlaybackClock.clock(bounds.end)).monospacedDigit().font(.caption)
                 Button {
                     showLyrics = true
                 } label: {
@@ -75,8 +82,5 @@ struct TransportBar: View {
                     LyricsFollowView(song: song, players: players)
                 }
             }
-    }
-    private func clock(_ t: Double) -> String {
-        let s = Int(t.rounded(.down)); return String(format: "%d:%02d", s / 60, s % 60)
     }
 }

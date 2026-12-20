@@ -6,6 +6,7 @@ struct YuEStudioApp: App {
     @StateObject private var backend = Backend()
     @StateObject private var installer = Installer()
     @StateObject private var players = Players()
+    @StateObject private var trimmer = TrimmerCoordinator()
     @AppStorage(ThemeStore.presetKey) private var themePreset = ThemeStore.defaultPresetID
     @AppStorage(ThemeStore.accentKey) private var themeAccent = ""
     @AppStorage(ThemeStore.appearanceKey) private var themeAppearance = ""
@@ -20,6 +21,7 @@ struct YuEStudioApp: App {
                 .environmentObject(backend)
                 .environmentObject(installer)
                 .environmentObject(players)
+                .environmentObject(trimmer)
                 .tint(theme.accent)
                 .preferredColorScheme(theme.appearance.colorScheme)
         }
@@ -56,6 +58,16 @@ struct YuEStudioApp: App {
             .tint(theme.accent)
             .preferredColorScheme(theme.appearance.colorScheme)
         }
+        Window("Trim Song", id: TrimmerWindow.sceneID) {
+            TrimmerWindow()
+                .environmentObject(backend)
+                .environmentObject(players)
+                .environmentObject(trimmer)
+                .tint(theme.accent)
+                .preferredColorScheme(theme.appearance.colorScheme)
+        }
+        .defaultSize(width: 1040, height: 720)
+        .windowResizability(.contentMinSize)
         MenuBarExtra {
             MenuBarPlayer(backend: backend, players: players)
         } label: {

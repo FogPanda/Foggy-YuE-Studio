@@ -116,6 +116,8 @@ struct WorkbenchView: View {
     let onOpenStudio: () -> Void
 
     @EnvironmentObject private var players: Players
+    @EnvironmentObject private var trimmer: TrimmerCoordinator
+    @Environment(\.openWindow) private var openWindow
 
     @State private var selection: String?
     @State private var query = ""
@@ -130,12 +132,10 @@ struct WorkbenchView: View {
     @State private var managingSetlists = false
 
     private enum WorkbenchSheet: Identifiable {
-        case trim(Song)
         case prompt(PromptDraft)
 
         var id: String {
             switch self {
-            case .trim(let song): return "trim-\(song.path)"
             case .prompt(let draft): return "prompt-\(draft.id)"
             }
         }
@@ -186,11 +186,6 @@ struct WorkbenchView: View {
         .onChange(of: query) { _, _ in syncSelection() }
         .sheet(item: $sheet) { sheet in
             switch sheet {
-            case .trim(let song):
-                TrimSheet(song: song, players: players) { updated in
-                    players.applyTrim(updated)
-                    backend.rescan()
-                }
             case .prompt(let draft):
                 SavePromptSheet(draft: draft) { message in backend.append(message) }
             }
@@ -457,9 +452,10 @@ struct WorkbenchView: View {
         WorkbenchSection("Edit song", systemImage: "square.and.pencil") {
             WorkbenchActionGrid {
                 workbenchButton("Trim song…", systemImage: "scissors",
-                                help: "Choose where playback and exports start and end without changing the original audio.",
+                                help: "Open the slicer trimmer in its own resizable window to choose where playback and exports start and end without changing the original audio.",
                                 disabled: !availability.canTrim) {
-                    sheet = .trim(song)
+                    trimmer.begin(song)
+                    openWindow(id: TrimmerWindow.sceneID)
                 }
                 workbenchButton("Reuse settings", systemImage: "arrow.uturn.backward",
                                 help: "Copy this song's style, lyrics, seed and score back into the Studio form and open Studio.",

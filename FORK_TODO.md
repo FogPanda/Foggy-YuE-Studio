@@ -21,6 +21,10 @@ original song folders intact, and use temporary files in tests.
 - [x] **Accurate playback and stopping** — playback uses `AVAudioPlayer` so seeks land at the
   requested time, the transport total is the audio file's real length, and playback stops at
   the real end (or trim end) instead of running past the displayed clock.
+- [x] **Slicer trimmer window** — the trimmer opens in its own resizable window with a DAW-style
+  full-song slicer (time ruler, grid, dimmed outside selection, draggable IN/OUT markers and
+  playhead), a zoomed trimmed-result strip shown before saving, click-anywhere-in-selection
+  preview, and Start/End sliders and tests.
 
 ## Next up (playback and trimming)
 

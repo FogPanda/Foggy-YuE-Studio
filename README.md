@@ -47,9 +47,11 @@ documentation, see [tonywestonuk/YuE-Studio](https://github.com/tonywestonuk/YuE
   setlists, audio/score/lyrics/package exports, Reveal in Finder, Copy path and move to Trash.
   The ⋯ menu stays in the song list for quick access.
 - **Song trimming.** From a finished song's ⋯ menu or the Workbench tab, choose Trim song… to
-  set a start and end
-  point with a waveform preview and audition the range. Trimming is non-destructive: a small
-  `trim.json` sits beside the audio, playback and setlist playback stay within the selected
+  open the slicer trimmer in its own resizable window. It shows the whole song with a time ruler
+  and waveform, FL Studio–style IN and OUT slice markers, Start and End sliders, and a separate
+  Trimmed result strip of the kept section before you save. Press Preview, or click anywhere
+  inside the selection to hear from that point up to the trim end. Trimming is non-destructive: a
+  small `trim.json` sits beside the audio, playback and setlist playback stay within the selected
   range, and FLAC/WAV exports and song packages contain only the trimmed audio. Reset to full song
   restores the entire track.
 - **Waveform transport and accurate playback.** The transport bar shows a waveform scrubber that

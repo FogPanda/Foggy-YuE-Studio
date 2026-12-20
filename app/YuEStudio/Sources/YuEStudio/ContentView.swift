@@ -821,6 +821,8 @@ private struct SongRow: View {
     let song: Song
     @ObservedObject var backend: Backend
     @ObservedObject var players: Players
+    @EnvironmentObject private var trimmer: TrimmerCoordinator
+    @Environment(\.openWindow) private var openWindow
     let quality: String
     let engines: String
     let odeSteps: Double
@@ -853,11 +855,9 @@ private struct SongRow: View {
     }
     private enum RowSheet: Identifiable {
         case prompt(PromptDraft)
-        case trim
         var id: String {
             switch self {
             case .prompt(let draft): return "prompt-\(draft.id)"
-            case .trim: return "trim"
             }
         }
     }
@@ -1024,7 +1024,10 @@ private struct SongRow: View {
                     .disabled(!song.hasRequest || song.inFlight || !backend.connected)
                     .help("Generate this song again with the same seed and settings using a different model.")
                 Divider()
-                Button("Trim song…") { rowSheet = .trim }
+                Button("Trim song…") {
+                    trimmer.begin(song)
+                    openWindow(id: TrimmerWindow.sceneID)
+                }
                     .disabled(song.status != .ready)
                     .help("Choose where playback and exports start and end without changing the original audio.")
                 Divider()
@@ -1090,11 +1093,6 @@ private struct SongRow: View {
             switch sheet {
             case .prompt(let draft):
                 SavePromptSheet(draft: draft) { message in backend.append(message) }
-            case .trim:
-                TrimSheet(song: song, players: players) { updated in
-                    players.applyTrim(updated)
-                    backend.rescan()
-                }
             }
         }
     }
